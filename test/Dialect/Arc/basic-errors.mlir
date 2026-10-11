@@ -431,7 +431,7 @@ hw.module @vectorize(in %in0: i4, in %in1: i4, out out0: i4) {
 
 // -----
 
-// expected-error @below {{state type must have a known bit width}}
+// expected-error @below {{state type must be storable in memory}}
 func.func @InvalidStateType(%arg0: !arc.state<index>)
 
 // -----

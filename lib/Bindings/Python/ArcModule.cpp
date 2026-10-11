@@ -28,13 +28,7 @@ void circt::python::populateDialectArcSubmodule(nb::module_ &m) {
           },
           nb::arg("cls"), nb::arg("inner_type"))
       .def_property_readonly(
-          "type", [](MlirType self) { return arcStateTypeGetType(self); })
-      .def_property_readonly(
-          "bit_width",
-          [](MlirType self) { return arcStateTypeGetBitWidth(self); })
-      .def_property_readonly("byte_width", [](MlirType self) {
-        return arcStateTypeGetByteWidth(self);
-      });
+          "type", [](MlirType self) { return arcStateTypeGetType(self); });
 
   mlir_type_subclass(m, "MemoryType", arcTypeIsAMemory)
       .def_classmethod(
@@ -51,11 +45,9 @@ void circt::python::populateDialectArcSubmodule(nb::module_ &m) {
       .def_property_readonly(
           "word_type",
           [](MlirType self) { return arcMemoryTypeGetWordType(self); })
-      .def_property_readonly(
-          "address_type",
-          [](MlirType self) { return arcMemoryTypeGetAddressType(self); })
-      .def_property_readonly(
-          "stride", [](MlirType self) { return arcMemoryTypeGetStride(self); });
+      .def_property_readonly("address_type", [](MlirType self) {
+        return arcMemoryTypeGetAddressType(self);
+      });
 
   mlir_type_subclass(m, "SimModelInstanceType", arcTypeIsASimModelInstance)
       .def_classmethod(

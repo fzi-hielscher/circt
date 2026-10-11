@@ -25,8 +25,6 @@ MLIR_CAPI_EXPORTED void registerArcPasses(void);
 MLIR_CAPI_EXPORTED bool arcTypeIsAState(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcStateTypeGet(MlirType innerType);
 MLIR_CAPI_EXPORTED MlirType arcStateTypeGetType(MlirType type);
-MLIR_CAPI_EXPORTED unsigned arcStateTypeGetBitWidth(MlirType type);
-MLIR_CAPI_EXPORTED unsigned arcStateTypeGetByteWidth(MlirType type);
 
 MLIR_CAPI_EXPORTED bool arcTypeIsAMemory(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGet(unsigned numWords,
@@ -35,7 +33,6 @@ MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGet(unsigned numWords,
 MLIR_CAPI_EXPORTED unsigned arcMemoryTypeGetNumWords(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGetWordType(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGetAddressType(MlirType type);
-MLIR_CAPI_EXPORTED unsigned arcMemoryTypeGetStride(MlirType type);
 
 MLIR_CAPI_EXPORTED bool arcTypeIsASimModelInstance(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcSimModelInstanceTypeGet(MlirAttribute model);

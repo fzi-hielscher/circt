@@ -36,14 +36,6 @@ MlirType arcStateTypeGetType(MlirType type) {
   return wrap(llvm::cast<StateType>(unwrap(type)).getType());
 }
 
-unsigned arcStateTypeGetBitWidth(MlirType type) {
-  return llvm::cast<StateType>(unwrap(type)).getBitWidth();
-}
-
-unsigned arcStateTypeGetByteWidth(MlirType type) {
-  return llvm::cast<StateType>(unwrap(type)).getByteWidth();
-}
-
 bool arcTypeIsAMemory(MlirType type) {
   return llvm::isa<MemoryType>(unwrap(type));
 }
@@ -66,10 +58,6 @@ MlirType arcMemoryTypeGetWordType(MlirType type) {
 
 MlirType arcMemoryTypeGetAddressType(MlirType type) {
   return wrap(llvm::cast<MemoryType>(unwrap(type)).getAddressType());
-}
-
-unsigned arcMemoryTypeGetStride(MlirType type) {
-  return llvm::cast<MemoryType>(unwrap(type)).getStride();
 }
 
 bool arcTypeIsASimModelInstance(MlirType type) {

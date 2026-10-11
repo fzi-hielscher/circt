@@ -37,13 +37,11 @@ func.func @Mux(%arg0: !arc.arrayref<2xi32>, %arg1: !arc.arrayref<2xi32>, %arg2: 
 }
 
 // CHECK-LABEL: @ArrayRefCreate
-// CHECK: %[[C4:.*]] = llvm.mlir.constant(4 : i64)
-// CHECK: %[[GEP0:.*]] = llvm.getelementptr %arg0[%[[C4]]]
-// CHECK: llvm.store %arg1, %[[GEP0]]
-// CHECK: %[[C0:.*]] = llvm.mlir.constant(0 : i64)
-// CHECK: %[[GEP1:.*]] = llvm.getelementptr %arg0[%[[C0]]]
-// CHECK: llvm.store %arg2, %[[GEP1]]
-// CHECK: return %arg0
+// CHECK-NEXT: %[[GEP0:.*]] = llvm.getelementptr %arg0[4]
+// CHECK-NEXT: llvm.store %arg1, %[[GEP0]] <alignment = 4>
+// CHECK-NEXT: %[[GEP1:.*]] = llvm.getelementptr %arg0[0]
+// CHECK-NEXT: llvm.store %arg2, %[[GEP1]] <alignment = 4>
+// CHECK-NEXT: return %arg0
 func.func @ArrayRefCreate(%arg0: !arc.arrayref<2xi32>, %arg1: i32, %arg2: i32) -> !arc.arrayref<2xi32> {
   %1 = arc.arrayref.create %arg0 = %arg1, %arg2 : !arc.arrayref<2xi32>
   return %1 : !arc.arrayref<2xi32>
@@ -61,14 +59,12 @@ func.func @ArrayRefAlloc() -> !arc.arrayref<2xi32> {
 // CHECK-LABEL: @ArrayRefInit
 // CHECK-NEXT: %[[C8:.*]] = llvm.mlir.constant(8 : i64)
 // CHECK-NEXT: %[[A:.*]] = llvm.alloca %[[C8]] x i8 {alignment = 4 : i64}
-// CHECK-NEXT: %[[C4:.*]] = llvm.mlir.constant(4 : i64)
-// CHECK-NEXT: %[[GEP0:.*]] = llvm.getelementptr %[[A]][%[[C4]]]
-// CHECK-NEXT: %[[V123:.*]] = llvm.mlir.constant(123 : i32)
-// CHECK-NEXT: llvm.store %[[V123]], %[[GEP0]]
-// CHECK-NEXT: %[[C0:.*]] = llvm.mlir.constant(0 : i64)
-// CHECK-NEXT: %[[GEP1:.*]] = llvm.getelementptr %[[A]][%[[C0]]]
+// CHECK-NEXT: %[[GEP0:.*]] = llvm.getelementptr %[[A]][0]
 // CHECK-NEXT: %[[V456:.*]] = llvm.mlir.constant(456 : i32)
-// CHECK-NEXT: llvm.store %[[V456]], %[[GEP1]]
+// CHECK-NEXT: llvm.store %[[V456]], %[[GEP0]] <alignment = 4>
+// CHECK-NEXT: %[[GEP1:.*]] = llvm.getelementptr %[[A]][4]
+// CHECK-NEXT: %[[V123:.*]] = llvm.mlir.constant(123 : i32)
+// CHECK-NEXT: llvm.store %[[V123]], %[[GEP1]] <alignment = 4>
 // CHECK-NEXT: return %[[A]]
 func.func @ArrayRefInit() -> !arc.arrayref<2xi32> {
   %0 = arc.arrayref.alloc init([123 : i32, 456 : i32]) : !arc.arrayref<2xi32>
@@ -92,7 +88,7 @@ func.func @ArrayRefInitZero() -> !arc.arrayref<2xi32> {
 // CHECK-NEXT: %[[TOTAL:.*]] = llvm.mlir.constant(12 : i64)
 // CHECK-NEXT: %[[CLAMPED:.*]] = llvm.intr.umin(%[[OFF]], %[[TOTAL]])
 // CHECK-NEXT: %[[ADDR:.*]] = llvm.getelementptr %arg0[%[[CLAMPED]]]
-// CHECK-NEXT: %[[VAL:.*]] = llvm.load %[[ADDR]]
+// CHECK-NEXT: %[[VAL:.*]] = llvm.load %[[ADDR]] <alignment = 4>
 // CHECK-NEXT: return %[[VAL]]
 func.func @ArrayRefGet(%arg0: !arc.arrayref<4xi32>, %idx: index) -> i32 {
   %0 = arc.arrayref.get %arg0[%idx] : !arc.arrayref<4xi32> -> i32
@@ -107,7 +103,7 @@ func.func @ArrayRefGet(%arg0: !arc.arrayref<4xi32>, %idx: index) -> i32 {
 // CHECK-NEXT: llvm.cond_br %[[INBOUNDS]], ^[[BB1:.*]], ^[[BB2:.*]]
 // CHECK-NEXT: ^[[BB1]]:
 // CHECK-NEXT: %[[ADDR:.*]] = llvm.getelementptr %arg0[%[[OFF]]]
-// CHECK-NEXT: llvm.store %arg2, %[[ADDR]]
+// CHECK-NEXT: llvm.store %arg2, %[[ADDR]] <alignment = 4>
 // CHECK-NEXT: llvm.br ^[[BB2]]
 // CHECK-NEXT: ^[[BB2]]:
 // CHECK-NEXT: return %arg0
@@ -140,10 +136,10 @@ func.func @ArrayRefCopy(%arg0: !arc.arrayref<2xi32>, %arg1: !arc.arrayref<2xi32>
 // CHECK-LABEL: @ArrayRefToArray
 // CHECK-NEXT: %[[UNDEF:.*]] = llvm.mlir.poison : !llvm.array<2 x i32>
 // CHECK-NEXT: %[[GEP0:.*]] = llvm.getelementptr %arg0[0] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[LOAD0:.*]] = llvm.load %[[GEP0]] : !llvm.ptr -> i32
+// CHECK-NEXT: %[[LOAD0:.*]] = llvm.load %[[GEP0]] <alignment = 4> : !llvm.ptr -> i32
 // CHECK-NEXT: %[[INS0:.*]] = llvm.insertvalue %[[LOAD0]], %[[UNDEF]][0] : !llvm.array<2 x i32>
 // CHECK-NEXT: %[[GEP1:.*]] = llvm.getelementptr %arg0[4] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[LOAD1:.*]] = llvm.load %[[GEP1]] : !llvm.ptr -> i32
+// CHECK-NEXT: %[[LOAD1:.*]] = llvm.load %[[GEP1]] <alignment = 4> : !llvm.ptr -> i32
 // CHECK-NEXT: %[[INS1:.*]] = llvm.insertvalue %[[LOAD1]], %[[INS0]][1] : !llvm.array<2 x i32>
 // CHECK-NEXT: return %[[INS1]]
 func.func @ArrayRefToArray(%arg0: !arc.arrayref<2xi32>) -> !hw.array<2xi32> {
@@ -154,10 +150,10 @@ func.func @ArrayRefToArray(%arg0: !arc.arrayref<2xi32>) -> !hw.array<2xi32> {
 // CHECK-LABEL: @ArrayRefFromArray
 // CHECK-NEXT: %[[GEP0:.*]] = llvm.getelementptr %arg0[0] : (!llvm.ptr) -> !llvm.ptr, i8
 // CHECK-NEXT: %[[VAL0:.*]] = llvm.extractvalue %arg1[0] : !llvm.array<2 x i32>
-// CHECK-NEXT: llvm.store %[[VAL0]], %[[GEP0]] : i32, !llvm.ptr
+// CHECK-NEXT: llvm.store %[[VAL0]], %[[GEP0]] <alignment = 4> : i32, !llvm.ptr
 // CHECK-NEXT: %[[GEP1:.*]] = llvm.getelementptr %arg0[4] : (!llvm.ptr) -> !llvm.ptr, i8
 // CHECK-NEXT: %[[VAL1:.*]] = llvm.extractvalue %arg1[1] : !llvm.array<2 x i32>
-// CHECK-NEXT: llvm.store %[[VAL1]], %[[GEP1]] : i32, !llvm.ptr
+// CHECK-NEXT: llvm.store %[[VAL1]], %[[GEP1]] <alignment = 4> : i32, !llvm.ptr
 // CHECK-NEXT: return %arg0
 func.func @ArrayRefFromArray(%arg0: !arc.arrayref<2xi32>, %arg1: !hw.array<2xi32>) -> !arc.arrayref<2xi32> {
   %0 = arc.arrayref.from_array %arg0 = %arg1 : <2xi32>, !hw.array<2xi32>
@@ -166,7 +162,7 @@ func.func @ArrayRefFromArray(%arg0: !arc.arrayref<2xi32>, %arg1: !hw.array<2xi32
 
 // CHECK-LABEL: @ArrayRefInitZeroStruct
 // CHECK-NEXT: %[[C4:.*]] = llvm.mlir.constant(4 : i64)
-// CHECK-NEXT: %[[A:.*]] = llvm.alloca %[[C4]] x i8 {alignment = 4 : i64}
+// CHECK-NEXT: %[[A:.*]] = llvm.alloca %[[C4]] x i8 {alignment = 1 : i64}
 // CHECK-NEXT: %[[ZERO:.*]] = llvm.mlir.constant(0 : i8)
 // CHECK-NEXT: "llvm.intr.memset"(%[[A]], %[[ZERO]], %[[C4]])
 // CHECK-NEXT: return %[[A]]
@@ -186,3 +182,45 @@ func.func @ArrayRefInitZeroArray() -> !arc.arrayref<2x!hw.array<1xi32>> {
   return %0 : !arc.arrayref<2x!hw.array<1xi32>>
 }
 
+
+// Aggregate elements are stored leaf by leaf, with struct fields laid out in
+// declaration order.
+// CHECK-LABEL: @ArrayRefInitStruct
+// CHECK-NEXT: %[[C8:.*]] = llvm.mlir.constant(8 : i64)
+// CHECK-NEXT: %[[A:.*]] = llvm.alloca %[[C8]] x i8 {alignment = 2 : i64}
+// CHECK-NEXT: %[[E0:.*]] = llvm.getelementptr %[[A]][0]
+// CHECK-NEXT: %[[F0:.*]] = llvm.getelementptr %[[E0]][0]
+// CHECK-NEXT: %[[V0:.*]] = llvm.mlir.constant(true)
+// CHECK-NEXT: llvm.store %[[V0]], %[[F0]] <alignment = 1> : i1, !llvm.ptr
+// CHECK-NEXT: %[[F1:.*]] = llvm.getelementptr %[[E0]][2]
+// CHECK-NEXT: %[[V1:.*]] = llvm.mlir.constant(2 : i16)
+// CHECK-NEXT: llvm.store %[[V1]], %[[F1]] <alignment = 2> : i16, !llvm.ptr
+// CHECK-NEXT: %[[E1:.*]] = llvm.getelementptr %[[A]][4]
+// CHECK-NEXT: %[[F0:.*]] = llvm.getelementptr %[[E1]][0]
+// CHECK-NEXT: %[[V0:.*]] = llvm.mlir.constant(false)
+// CHECK-NEXT: llvm.store %[[V0]], %[[F0]] <alignment = 1> : i1, !llvm.ptr
+// CHECK-NEXT: %[[F1:.*]] = llvm.getelementptr %[[E1]][2]
+// CHECK-NEXT: %[[V1:.*]] = llvm.mlir.constant(1 : i16)
+// CHECK-NEXT: llvm.store %[[V1]], %[[F1]] <alignment = 2> : i16, !llvm.ptr
+// CHECK-NEXT: return %[[A]]
+func.func @ArrayRefInitStruct() -> !arc.arrayref<2x!hw.struct<foo: i1, bar: i16>> {
+  %0 = arc.arrayref.alloc init([[false, 1 : i16], [true, 2 : i16]]) : !arc.arrayref<2x!hw.struct<foo: i1, bar: i16>>
+  return %0 : !arc.arrayref<2x!hw.struct<foo: i1, bar: i16>>
+}
+
+// Aggregate elements are loaded leaf by leaf. HWToLLVM reverses the order of
+// struct fields in the LLVM struct.
+// CHECK-LABEL: @ArrayRefGetStruct
+// CHECK:      %[[ADDR:.*]] = llvm.getelementptr %arg0[{{%.+}}]
+// CHECK-NEXT: %[[POISON:.*]] = llvm.mlir.poison : !llvm.struct<(i16, i1)>
+// CHECK-NEXT: %[[F0:.*]] = llvm.getelementptr %[[ADDR]][0]
+// CHECK-NEXT: %[[V0:.*]] = llvm.load %[[F0]] <alignment = 1> : !llvm.ptr -> i1
+// CHECK-NEXT: %[[S0:.*]] = llvm.insertvalue %[[V0]], %[[POISON]][1]
+// CHECK-NEXT: %[[F1:.*]] = llvm.getelementptr %[[ADDR]][2]
+// CHECK-NEXT: %[[V1:.*]] = llvm.load %[[F1]] <alignment = 2> : !llvm.ptr -> i16
+// CHECK-NEXT: %[[S1:.*]] = llvm.insertvalue %[[V1]], %[[S0]][0]
+// CHECK-NEXT: return %[[S1]]
+func.func @ArrayRefGetStruct(%arg0: !arc.arrayref<2x!hw.struct<foo: i1, bar: i16>>, %idx: index) -> !hw.struct<foo: i1, bar: i16> {
+  %0 = arc.arrayref.get %arg0[%idx] : !arc.arrayref<2x!hw.struct<foo: i1, bar: i16>> -> !hw.struct<foo: i1, bar: i16>
+  return %0 : !hw.struct<foo: i1, bar: i16>
+}

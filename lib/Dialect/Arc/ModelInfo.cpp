@@ -20,7 +20,8 @@ using namespace circt;
 using namespace arc;
 
 LogicalResult circt::arc::collectStates(ModelOp modelOp,
-                                        SmallVector<StateInfo> &states) {
+                                        SmallVector<StateInfo> &states,
+                                        ArcDataLayout &dataLayout) {
   for (auto &opRef : modelOp.getBodyBlock()) {
     Operation *op = &opRef;
     if (!isa<AllocStateOp, RootInputOp, RootOutputOp, AllocMemoryOp>(op))
@@ -59,7 +60,18 @@ LogicalResult circt::arc::collectStates(ModelOp modelOp,
           stateInfo.type = StateInfo::Wire;
       }
       stateInfo.offset = opOffset.getValue().getZExtValue();
-      stateInfo.numBits = cast<StateType>(result.getType()).getBitWidth();
+      // Integers report their bit width. Other types report the number of bits
+      // they occupy in memory.
+      auto valueType = cast<StateType>(result.getType()).getType();
+      if (auto intType = dyn_cast<IntegerType>(valueType)) {
+        stateInfo.numBits = intType.getWidth();
+      } else {
+        auto size = dataLayout.getTypeSize(valueType);
+        if (!size)
+          return op->emitOpError("cannot determine the memory layout of ")
+                 << valueType;
+        stateInfo.numBits = *size * 8;
+      }
       for (auto name : names) {
         stateInfo.name = name.getValue();
         states.push_back(stateInfo);
@@ -98,7 +110,8 @@ LogicalResult circt::arc::collectModels(mlir::ModuleOp module,
       return modelOp->emitOpError(
           "missing `storageBytes` attribute; run state allocation first");
     SmallVector<StateInfo> states;
-    if (failed(collectStates(modelOp, states)))
+    ArcDataLayout dataLayout(modelOp);
+    if (failed(collectStates(modelOp, states, dataLayout)))
       return failure();
     llvm::stable_sort(states,
                       [](auto &a, auto &b) { return a.offset < b.offset; });
@@ -167,7 +180,8 @@ circt::arc::ModelInfoAnalysis::ModelInfoAnalysis(Operation *container) {
   for (auto modelOp :
        container->getRegion(0).getBlocks().front().getOps<ModelOp>()) {
     SmallVector<StateInfo> states;
-    if (failed(collectStates(modelOp, states))) {
+    ArcDataLayout dataLayout(modelOp);
+    if (failed(collectStates(modelOp, states, dataLayout))) {
       assert(false && "Failed to collect model states");
       continue;
     }

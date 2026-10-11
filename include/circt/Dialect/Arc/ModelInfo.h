@@ -13,6 +13,7 @@
 #ifndef CIRCT_DIALECT_ARC_MODELINFO_H
 #define CIRCT_DIALECT_ARC_MODELINFO_H
 
+#include "circt/Dialect/Arc/ArcDataLayout.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "llvm/ADT/SmallVector.h"
@@ -57,7 +58,8 @@ struct ModelInfoAnalysis {
 /// Collects information about the states allocated in the provided Arc model
 /// and adds it to `states`.
 mlir::LogicalResult collectStates(ModelOp modelOp,
-                                  llvm::SmallVector<StateInfo> &states);
+                                  llvm::SmallVector<StateInfo> &states,
+                                  ArcDataLayout &dataLayout);
 
 /// Collects information about all Arc models in the provided `module`,
 /// and adds it to `models`.

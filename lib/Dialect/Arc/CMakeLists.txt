@@ -1,5 +1,6 @@
 set(CIRCT_Arc_Sources
   ArcAttributes.cpp
+  ArcDataLayout.cpp
   ArcDialect.cpp
   ArcFolds.cpp
   ArcOps.cpp
@@ -32,6 +33,7 @@ add_circt_dialect_library(CIRCTArc
   CIRCTComb
   CIRCTHW
   CIRCTSeq
+  MLIRDataLayoutInterfaces
   MLIRIR
   MLIRInferTypeOpInterface
   MLIRFuncDialect

@@ -28,11 +28,6 @@ def StateType : ArcTypeDef<"State"> {
       return $_get(type.getContext(), type);
     }]>
   ];
-
-  let extraClassDeclaration = [{
-    unsigned getBitWidth();
-    unsigned getByteWidth() { return (getBitWidth() + 7) / 8; }
-  }];
 }
 
 def MemoryType : ArcTypeDef<"Memory"> {
@@ -41,10 +36,6 @@ def MemoryType : ArcTypeDef<"Memory"> {
                         "::mlir::IntegerType":$wordType,
                         "::mlir::IntegerType":$addressType);
   let assemblyFormat = "`<` $numWords `x` $wordType `,` $addressType `>`";
-
-  let extraClassDeclaration = [{
-    unsigned getStride();
-  }];
 }
 
 def ContextType : ArcTypeDef<"Context"> {
@@ -114,14 +105,6 @@ def ArrayRefType : ArcTypeDef<"ArrayRef", [
 
   let extraClassDeclaration = [{
     size_t getNumElements() const;
-
-    std::optional<size_t> getByteWidth() const {
-      std::optional<size_t> bitWidth = getBitWidth();
-      if (!bitWidth.has_value()) {
-        return std::nullopt;
-      }
-      return (*bitWidth + 7) / 8;
-    }
   }];
 }
 

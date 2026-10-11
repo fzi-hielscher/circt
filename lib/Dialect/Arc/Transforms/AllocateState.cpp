@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/Arc/ArcDataLayout.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "mlir/IR/ImplicitLocOpBuilder.h"
@@ -37,6 +38,7 @@ struct AllocateStatePass
   using AllocateStateBase::AllocateStateBase;
 
   void runOnOperation() override;
+  LogicalResult allocate(ModelOp modelOp, ArcDataLayout &dataLayout);
   void tapNamedState(AllocStateOp allocOp, IntegerAttr offset);
 
   SmallVector<Attribute> traceTaps;
@@ -45,11 +47,18 @@ struct AllocateStatePass
 
 void AllocateStatePass::runOnOperation() {
   traceTaps.clear();
-
   ModelOp modelOp = getOperation();
   LLVM_DEBUG(llvm::dbgs() << "Allocating state in `" << modelOp.getName()
                           << "`\n");
+  ArcDataLayout dataLayout(modelOp);
+  if (failed(allocate(modelOp, dataLayout)))
+    return signalPassFailure();
+  if (!traceTaps.empty())
+    modelOp.setTraceTapsAttr(ArrayAttr::get(modelOp.getContext(), traceTaps));
+}
 
+LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
+                                          ArcDataLayout &dataLayout) {
   // All allocations must be located in the model's body block. They are
   // scoped to the model and placed into the model's storage.
   Block *block = &modelOp.getBodyBlock();
@@ -66,18 +75,28 @@ void AllocateStatePass::runOnOperation() {
     return WalkResult::advance();
   });
   if (result.wasInterrupted())
-    return signalPassFailure();
+    return failure();
 
-  // Helper function to allocate storage aligned to its own size, or 16 bytes
-  // at most. Offsets are relative to the beginning of the model state, which
-  // follows the instance's context.
+  // Helper function to allocate storage with the given alignment. Offsets are
+  // relative to the beginning of the model state, which follows the
+  // instance's context.
   unsigned currentByte = 0;
-  auto allocBytes = [&](unsigned numBytes) {
-    currentByte = llvm::alignToPowerOf2(
-        currentByte, llvm::bit_ceil(std::min(numBytes, 16U)));
+  auto allocBytes = [&](unsigned numBytes, unsigned alignment) {
+    currentByte = llvm::alignTo(currentByte, alignment);
     unsigned offset = currentByte;
     currentByte += numBytes;
     return offset;
+  };
+
+  // Helper function to check that the storage can provide the required
+  // alignment.
+  auto checkAlignment = [&](Operation *op,
+                            uint64_t alignment) -> LogicalResult {
+    if (alignment <= ArcDataLayout::kMaxAlignment)
+      return success();
+    return op->emitOpError("requires an alignment of ")
+           << alignment << " bytes, but state storage only guarantees "
+           << ArcDataLayout::kMaxAlignment;
   };
 
   // Allocate storage for the operations.
@@ -86,8 +105,15 @@ void AllocateStatePass::runOnOperation() {
   for (auto *op : ops) {
     if (isa<AllocStateOp, RootInputOp, RootOutputOp>(op)) {
       auto result = op->getResult(0);
-      unsigned numBytes = cast<StateType>(result.getType()).getByteWidth();
-      auto offset = builder.getI32IntegerAttr(allocBytes(numBytes));
+      auto valueType = cast<StateType>(result.getType()).getType();
+      auto layout = dataLayout.getStateLayout(valueType);
+      if (!layout)
+        return op->emitOpError("cannot determine the memory layout of ")
+               << valueType;
+      if (failed(checkAlignment(op, layout->alignment)))
+        return failure();
+      auto offset = builder.getI32IntegerAttr(
+          allocBytes(layout->size, layout->alignment));
       op->setAttr("offset", offset);
       gettersToCreate.emplace_back(result, offset);
       if (insertTraceTaps)
@@ -98,11 +124,18 @@ void AllocateStatePass::runOnOperation() {
 
     auto memOp = cast<AllocMemoryOp>(op);
     auto memType = memOp.getType();
-    unsigned stride = memType.getStride();
-    unsigned numBytes = memType.getNumWords() * stride;
-    auto offset = builder.getI32IntegerAttr(allocBytes(numBytes));
+    auto wordType = memType.getWordType();
+    auto stride = dataLayout.getMemoryStride(memType);
+    auto alignment = dataLayout.getTypeAlignment(wordType);
+    if (!stride || !alignment)
+      return op->emitOpError("cannot determine the memory layout of ")
+             << wordType;
+    if (failed(checkAlignment(op, *alignment)))
+      return failure();
+    unsigned numBytes = memType.getNumWords() * *stride;
+    auto offset = builder.getI32IntegerAttr(allocBytes(numBytes, *alignment));
     op->setAttr("offset", offset);
-    op->setAttr("stride", builder.getI32IntegerAttr(stride));
+    op->setAttr("stride", builder.getI32IntegerAttr(*stride));
     gettersToCreate.emplace_back(memOp, offset);
   }
 
@@ -116,8 +149,7 @@ void AllocateStatePass::runOnOperation() {
   }
 
   modelOp.setStorageBytes(currentByte);
-  if (!traceTaps.empty())
-    modelOp.setTraceTapsAttr(ArrayAttr::get(modelOp.getContext(), traceTaps));
+  return success();
 }
 
 /// Create a TraceTap attribute for the given `allocOp` if it carries one or

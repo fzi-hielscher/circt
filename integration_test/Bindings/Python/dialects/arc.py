@@ -19,11 +19,6 @@ with Context() as ctx, Location.unknown():
   state_type = arc.StateType.get(i32)
   print(state_type)
 
-  # CHECK: bit_width: 32
-  # CHECK: byte_width: 4
-  print(f"bit_width: {state_type.bit_width}")
-  print(f"byte_width: {state_type.byte_width}")
-
   # CHECK: type: i32
   print(f"type: {state_type.type}")
 
@@ -35,11 +30,9 @@ with Context() as ctx, Location.unknown():
   # CHECK: num_words: 16
   # CHECK: word_type: i8
   # CHECK: address_type: i8
-  # CHECK: stride: 1
   print(f"num_words: {memory_type.num_words}")
   print(f"word_type: {memory_type.word_type}")
   print(f"address_type: {memory_type.address_type}")
-  print(f"stride: {memory_type.stride}")
 
   # Test SimModelInstanceType
   # CHECK: !arc.sim.instance<@model_name>
