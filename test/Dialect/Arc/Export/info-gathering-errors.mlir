@@ -30,16 +30,9 @@ arc.model @Foo io !hw.modty<output foo : i1> storageBytes 42 {
 arc.model @Foo io !hw.modty<> storageBytes 42 {
 ^bb0(%arg0: !arc.context):
   // ignore unnamed
-  arc.alloc_memory : !arc.memory<4 x i1, i2>
-  // expected-error @below {{'arc.alloc_memory' op without allocated offset}}
-  arc.alloc_memory {name = "foo"} : !arc.memory<4 x i1, i2>
-}
-
-// -----
-arc.model @Foo io !hw.modty<> storageBytes 42 {
-^bb0(%arg0: !arc.context):
-  // expected-error @below {{'arc.alloc_memory' op without allocated stride}}
-  arc.alloc_memory {name = "foo", offset = 8} : !arc.memory<4 x i1, i2>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi1>, state>
+  // expected-error @below {{'arc.alloc_state' op without allocated offset}}
+  arc.alloc_state {memory, name = "foo"} : !arc.ref<!hw.array<4xi1>, state>
 }
 
 // -----

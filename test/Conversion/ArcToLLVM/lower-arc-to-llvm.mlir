@@ -14,15 +14,15 @@
 func.func @Types(
   %arg0: !arc.context,
   %arg1: !arc.ref<i1, state>,
-  %arg2: !arc.memory<4 x i7, i2>,
+  %arg2: !arc.ref<!hw.array<4xi7>, state>,
   %arg3: !llhd.time
 ) -> (
   !arc.context,
   !arc.ref<i1, state>,
-  !arc.memory<4 x i7, i2>,
+  !arc.ref<!hw.array<4xi7>, state>,
   !llhd.time
 ) {
-  return %arg0, %arg1, %arg2, %arg3 : !arc.context, !arc.ref<i1, state>, !arc.memory<4 x i7, i2>, !llhd.time
+  return %arg0, %arg1, %arg2, %arg3 : !arc.context, !arc.ref<i1, state>, !arc.ref<!hw.array<4xi7>, state>, !llhd.time
   // CHECK: llvm.return
   // CHECK-SAME: !llvm.struct<(ptr, ptr, ptr, i64)>
 }
@@ -34,13 +34,13 @@ func.func @Types(
 // CHECK-SAME:    ptr
 // CHECK-SAME:    ptr
 // CHECK-SAME:  )> {
-func.func @StorageTypes(%arg0: !arc.context) -> (!arc.ref<i1, state>, !arc.memory<4 x i1, i2>) {
+func.func @StorageTypes(%arg0: !arc.context) -> (!arc.ref<i1, state>, !arc.ref<!hw.array<4xi1>, state>) {
   // State offsets are relative to the model state, which follows the context.
   %0 = arc.context.state_offset %arg0[42] : !arc.ref<i1, state>
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[106]
-  %1 = arc.context.state_offset %arg0[43] : !arc.memory<4 x i1, i2>
+  %1 = arc.context.state_offset %arg0[43] : !arc.ref<!hw.array<4xi1>, state>
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[107]
-  return %0, %1 : !arc.ref<i1, state>, !arc.memory<4 x i1, i2>
+  return %0, %1 : !arc.ref<i1, state>, !arc.ref<!hw.array<4xi1>, state>
   // CHECK: llvm.return
 }
 // CHECK-NEXT: }
@@ -52,7 +52,6 @@ func.func @StateAllocation(%arg0: !arc.context) {
   arc.root_input "a" {offset = 0} : !arc.ref<i1, state>
   arc.root_output "b" {offset = 1} : !arc.ref<i2, state>
   arc.alloc_state {offset = 2} : !arc.ref<i3, state>
-  arc.alloc_memory {offset = 3, stride = 1} : !arc.memory<4 x i1, i2>
   return
   // CHECK-NEXT: llvm.return
 }
@@ -69,48 +68,6 @@ func.func @StateUpdates(%arg0: !arc.context) {
   // CHECK-NEXT: llvm.store [[LOAD]], [[PTR]] <alignment = 1> : i1, !llvm.ptr
   return
   // CHECK-NEXT: llvm.return
-}
-// CHECK-NEXT: }
-
-// CHECK-LABEL: llvm.func @MemoryUpdates(
-// CHECK-SAME:    %arg0: !llvm.ptr, %arg1: i1) {
-func.func @MemoryUpdates(%arg0: !arc.context, %enable: i1) {
-  %0 = arc.context.state_offset %arg0[0] : !arc.memory<4 x i42, i19>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[64]
-
-  %clk = hw.constant true
-  %c3_i19 = hw.constant 3 : i19
-  // CHECK-NEXT: llvm.mlir.constant(true
-  // CHECK-NEXT: [[THREE:%.+]] = llvm.mlir.constant(3
-
-  %1 = arc.memory_read %0[%c3_i19] : <4 x i42, i19>
-  %2 = arith.addi %1, %1 : i42
-  // CHECK-NEXT:   [[ADDR:%.+]] = llvm.zext [[THREE]] : i19 to i20
-  // CHECK-NEXT:   [[FOUR:%.+]] = llvm.mlir.constant(4
-  // CHECK-NEXT:   [[INBOUNDS:%.+]] = llvm.icmp "ult" [[ADDR]], [[FOUR]]
-  // CHECK-NEXT:   [[GEP:%.+]] = llvm.getelementptr [[PTR]][[[ADDR]]] : (!llvm.ptr, i20) -> !llvm.ptr, !llvm.array<8 x i8>
-  // CHECK-NEXT:   llvm.cond_br [[INBOUNDS]], [[BB_LOAD:\^.+]], [[BB_SKIP:\^.+]]
-  // CHECK-NEXT: [[BB_LOAD]]:
-  // CHECK-NEXT:   [[TMP:%.+]] = llvm.load [[GEP]] : !llvm.ptr -> i42
-  // CHECK-NEXT:   llvm.br [[BB_RESUME:\^.+]]([[TMP]] : i42)
-  // CHECK-NEXT: [[BB_SKIP]]:
-  // CHECK-NEXT:   [[TMP:%.+]] = llvm.mlir.constant
-  // CHECK-NEXT:   llvm.br [[BB_RESUME:\^.+]]([[TMP]] : i42)
-  // CHECK-NEXT: [[BB_RESUME]]([[LOADED:%.+]]: i42):
-  // CHECK:        [[ADDED:%.+]] = llvm.add [[LOADED]], [[LOADED]]
-
-  arc.memory_write %0[%c3_i19], %2 : <4 x i42, i19>
-  // CHECK-NEXT:   [[ADDR:%.+]] = llvm.zext [[THREE]] : i19 to i20
-  // CHECK-NEXT:   [[FOUR:%.+]] = llvm.mlir.constant(4
-  // CHECK-NEXT:   [[INBOUNDS:%.+]] = llvm.icmp "ult" [[ADDR]], [[FOUR]]
-  // CHECK-NEXT:   [[GEP:%.+]] = llvm.getelementptr [[PTR]][[[ADDR]]] : (!llvm.ptr, i20) -> !llvm.ptr, !llvm.array<8 x i8>
-  // CHECK-NEXT:   llvm.cond_br [[INBOUNDS]], [[BB_STORE:\^.+]], [[BB_RESUME:\^.+]]
-  // CHECK-NEXT: [[BB_STORE]]:
-  // CHECK-NEXT:   llvm.store [[ADDED]], [[GEP]] : i42, !llvm.ptr
-  // CHECK-NEXT:   llvm.br [[BB_RESUME]]
-  // CHECK-NEXT: [[BB_RESUME]]:
-  return
-  // CHECK-NEXT:   llvm.return
 }
 // CHECK-NEXT: }
 

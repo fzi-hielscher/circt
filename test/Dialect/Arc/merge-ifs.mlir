@@ -14,9 +14,9 @@ func.func @DontMoveUnusedOps(%arg0: !arc.ref<i42, state>) {
 }
 
 // CHECK-LABEL: func.func @SinkReads
-func.func @SinkReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x i42, i1>, %arg2: i1) {
+func.func @SinkReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.ref<i42, state>, %arg2: i1) {
   %0 = arc.ref.load %arg0 : !arc.ref<i42, state>
-  %1 = arc.memory_read %arg1[%arg2] : <2 x i42, i1>
+  %1 = arc.ref.load %arg1 : !arc.ref<i42, state>
   // CHECK-NEXT: hw.constant false
   hw.constant false
   // CHECK-NEXT: scf.if
@@ -24,7 +24,7 @@ func.func @SinkReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x i42, i1
     // CHECK-NEXT: hw.constant true
     hw.constant true
     // CHECK-NEXT: arc.ref.load
-    // CHECK-NEXT: arc.memory_read
+    // CHECK-NEXT: arc.ref.load
     // CHECK-NEXT: comb.xor
     comb.xor %0, %1 : i42
   }
@@ -32,13 +32,13 @@ func.func @SinkReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x i42, i1
 }
 
 // CHECK-LABEL: func.func @MoveReads
-func.func @MoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x i42, i1>, %arg2: i1) {
+func.func @MoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.ref<i42, state>, %arg2: i1) {
   %0 = arc.ref.load %arg0 : !arc.ref<i42, state>
-  %1 = arc.memory_read %arg1[%arg2] : <2 x i42, i1>
+  %1 = arc.ref.load %arg1 : !arc.ref<i42, state>
   // CHECK-NEXT: hw.constant false
   hw.constant false
   // CHECK-NEXT: arc.ref.load
-  // CHECK-NEXT: arc.memory_read
+  // CHECK-NEXT: arc.ref.load
   // CHECK-NEXT: scf.if
   scf.if %arg2 {
     comb.xor %0, %1 : i42
@@ -48,25 +48,25 @@ func.func @MoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x i42, i1
 }
 
 // CHECK-LABEL: func.func @SinkAndMoveReads
-func.func @SinkAndMoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x i42, i1>, %arg2: i1, %arg3: i1) {
+func.func @SinkAndMoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.ref<i42, state>, %arg2: i1, %arg3: i1) {
   %0 = arc.ref.load %arg0 {a} : !arc.ref<i42, state>
   %1 = arc.ref.load %arg0 {b} : !arc.ref<i42, state>
   %2 = arc.ref.load %arg0 {c} : !arc.ref<i42, state>
-  %3 = arc.memory_read %arg1[%arg2] {x} : <2 x i42, i1>
-  %4 = arc.memory_read %arg1[%arg2] {y} : <2 x i42, i1>
-  %5 = arc.memory_read %arg1[%arg2] {z} : <2 x i42, i1>
+  %3 = arc.ref.load %arg1 {x} : !arc.ref<i42, state>
+  %4 = arc.ref.load %arg1 {y} : !arc.ref<i42, state>
+  %5 = arc.ref.load %arg1 {z} : !arc.ref<i42, state>
   // CHECK-NEXT: scf.if
   scf.if %arg2 {
     // CHECK-NEXT: hw.constant false
     hw.constant false
     // CHECK-NEXT: arc.ref.load %arg0 {a}
-    // CHECK-NEXT: arc.memory_read %arg1[%arg2] {x}
+    // CHECK-NEXT: arc.ref.load %arg1 {x}
     // CHECK-NEXT: comb.xor
     comb.xor %0, %3 : i42
   }
   // CHECK-NEXT: }
   // CHECK-NEXT: arc.ref.load %arg0 {b}
-  // CHECK-NEXT: arc.memory_read %arg1[%arg2] {y}
+  // CHECK-NEXT: arc.ref.load %arg1 {y}
   // CHECK-NEXT: scf.if
   scf.if %arg3 {
     // CHECK-NEXT: hw.constant false
@@ -76,7 +76,7 @@ func.func @SinkAndMoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x 
   }
   // CHECK-NEXT: }
   // CHECK-NEXT: arc.ref.load %arg0 {c}
-  // CHECK-NEXT: arc.memory_read %arg1[%arg2] {z}
+  // CHECK-NEXT: arc.ref.load %arg1 {z}
   // CHECK-NEXT: comb.xor
   comb.xor %1, %2, %4, %5 : i42
   return
@@ -86,29 +86,29 @@ func.func @SinkAndMoveReads(%arg0: !arc.ref<i42, state>, %arg1: !arc.memory<2 x 
 func.func @WriteBlocksReadMove(
   %arg0: !arc.ref<i42, state>,
   %arg1: !arc.ref<i42, state>,
-  %arg2: !arc.memory<2 x i42, i1>,
-  %arg3: !arc.memory<2 x i42, i1>,
+  %arg2: !arc.ref<i42, state>,
+  %arg3: !arc.ref<i42, state>,
   %arg4: i1,
   %arg5: i42
 ) {
   %0 = arc.ref.load %arg0 {blocked} : !arc.ref<i42, state>
   %1 = arc.ref.load %arg1 {free} : !arc.ref<i42, state>
-  %2 = arc.memory_read %arg2[%arg4] {blocked} : <2 x i42, i1>
-  %3 = arc.memory_read %arg3[%arg4] {free} : <2 x i42, i1>
+  %2 = arc.ref.load %arg2 {blocked} : !arc.ref<i42, state>
+  %3 = arc.ref.load %arg3 {free} : !arc.ref<i42, state>
   // CHECK-NEXT: hw.constant false
   hw.constant false
   // CHECK-NEXT: arc.ref.load %arg0 {blocked}
-  // CHECK-NEXT: arc.memory_read %arg2[%arg4] {blocked}
+  // CHECK-NEXT: arc.ref.load %arg2 {blocked}
   // CHECK-NEXT: scf.if
   scf.if %arg4 {
     // CHECK-NEXT: arc.ref.store
-    // CHECK-NEXT: arc.memory_write
+    // CHECK-NEXT: arc.ref.store
     arc.ref.store %arg5, %arg0 : !arc.ref<i42, state>
-    arc.memory_write %arg2[%arg4], %arg5 : <2 x i42, i1>
+    arc.ref.store %arg5, %arg2 : !arc.ref<i42, state>
   }
   // CHECK-NEXT: }
   // CHECK-NEXT: arc.ref.load %arg1 {free}
-  // CHECK-NEXT: arc.memory_read %arg3[%arg4] {free}
+  // CHECK-NEXT: arc.ref.load %arg3 {free}
   // CHECK-NEXT: comb.xor
   comb.xor %0, %1, %2, %3 : i42
   return
@@ -171,13 +171,13 @@ func.func @MergeAdjacentIfs(%arg0: i1, %arg1: i1) {
 func.func @MergeIfsAcrossOps(
   %arg0: i1,
   %arg1: !arc.ref<i42, state>,
-  %arg2: !arc.memory<2 x i42, i1>,
+  %arg2: !arc.ref<i42, state>,
   %arg3: i42
 ) {
   // CHECK-NEXT: arc.ref.load
   // CHECK-NEXT: arc.ref.store
-  // CHECK-NEXT: arc.memory_read
-  // CHECK-NEXT: arc.memory_write
+  // CHECK-NEXT: arc.ref.load
+  // CHECK-NEXT: arc.ref.store
   // CHECK-NEXT: scf.if %arg0 {
   // CHECK-NEXT:   hw.constant false {a}
   // CHECK-NEXT:   hw.constant false {b}
@@ -187,8 +187,8 @@ func.func @MergeIfsAcrossOps(
   }
   arc.ref.load %arg1 : !arc.ref<i42, state>
   arc.ref.store %arg3, %arg1 : !arc.ref<i42, state>
-  arc.memory_read %arg2[%arg0] : <2 x i42, i1>
-  arc.memory_write %arg2[%arg0], %arg3 : <2 x i42, i1>
+  arc.ref.load %arg2 : !arc.ref<i42, state>
+  arc.ref.store %arg3, %arg2 : !arc.ref<i42, state>
   scf.if %arg0 {
     hw.constant false {b}
   }
@@ -199,7 +199,7 @@ func.func @MergeIfsAcrossOps(
 func.func @DontMergeIfsAcrossSideEffects(
   %arg0: i1,
   %arg1: !arc.ref<i42, state>,
-  %arg2: !arc.memory<2 x i42, i1>,
+  %arg2: !arc.ref<i42, state>,
   %arg3: i42
 ) {
   // CHECK-NEXT: scf.if %arg0 {
@@ -232,18 +232,18 @@ func.func @DontMergeIfsAcrossSideEffects(
   arc.ref.load %arg1 {cantMoveAcrossB} : !arc.ref<i42, state>
   // CHECK-NEXT: scf.if %arg0 {
   // CHECK-NEXT:   hw.constant false {e}
-  // CHECK-NEXT:   arc.memory_write %arg2[%arg0], %arg3 {blockerC}
+  // CHECK-NEXT:   arc.ref.store %arg3, %arg2 {blockerC}
   // CHECK-NEXT:   hw.constant false {f}
   // CHECK-NEXT: }
   scf.if %arg0 {
     hw.constant false {e}
-    arc.memory_write %arg2[%arg0], %arg3 {blockerC} : <2 x i42, i1>
+    arc.ref.store %arg3, %arg2 {blockerC} : !arc.ref<i42, state>
   }
   scf.if %arg0 {
     hw.constant false {f}
   }
-  // CHECK-NEXT: arc.memory_read %arg2[%arg0] {cantMoveAcrossC}
-  arc.memory_read %arg2[%arg0] {cantMoveAcrossC} : <2 x i42, i1>
+  // CHECK-NEXT: arc.ref.load %arg2 {cantMoveAcrossC}
+  arc.ref.load %arg2 {cantMoveAcrossC} : !arc.ref<i42, state>
   // CHECK-NEXT: scf.if %arg0 {
   // CHECK-NEXT:   hw.constant false {g}
   // CHECK-NEXT: }
@@ -304,5 +304,25 @@ func.func @DontNestWrites(%arg0: !arc.ref<i1, state>, %arg1: i1, %arg2: i1) {
   scf.if %arg2 {
     %0 = comb.or %1, %1 : i1
   }
+  return
+}
+
+// Accesses through views of a reference are attributed to the root reference.
+// A write to one array element blocks moving a read of another element.
+// CHECK-LABEL: func.func @ViewsShareRoot
+func.func @ViewsShareRoot(%arg0: !arc.ref<!hw.array<2xi42>, state>, %arg1: i1, %arg2: i42) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %0 = arc.ref.array_element %arg0[%c0] : !arc.ref<!hw.array<2xi42>, state>
+  %1 = arc.ref.array_element %arg0[%c1] : !arc.ref<!hw.array<2xi42>, state>
+  // CHECK: [[READ:%.+]] = arc.ref.load {{%.+}} {blocked}
+  // CHECK: scf.if %arg1 {
+  // CHECK: arc.ref.store %arg2
+  // CHECK: comb.xor [[READ]], [[READ]]
+  %2 = arc.ref.load %0 {blocked} : !arc.ref<i42, state>
+  scf.if %arg1 {
+    arc.ref.store %arg2, %1 : !arc.ref<i42, state>
+  }
+  comb.xor %2, %2 : i42
   return
 }

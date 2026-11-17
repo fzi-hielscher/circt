@@ -57,9 +57,7 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 // CHECK-LABEL: func.func @StorageAccess
 func.func @StorageAccess(%arg0: !arc.context) {
   // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.ref<i9, state>
-  // CHECK-NEXT: arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
   %0 = arc.context.state_offset %arg0[42] : !arc.ref<i9, state>
-  %1 = arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
   return
 }
 
@@ -103,12 +101,6 @@ hw.module @memoryOps(in %clk: !seq.clock, in %en: i1, in %mask: i32, in %arg: i1
   arc.memory_write_port %mem, @identity3(%c0_i32, %c0_i32, %mask) clock %clk mask latency 3 : <4 x i32, i32>, i32, i32, i32
   // CHECK-NEXT: arc.memory_write_port [[MEM]], @identity(%c0_i32, %c0_i32) clock %clk latency 4 : <4 x i32, i32>, i32, i32
   arc.memory_write_port %mem, @identity(%c0_i32, %c0_i32) clock %clk latency 4 : <4 x i32, i32>, i32, i32
-
-  // CHECK: %{{.+}} = arc.memory_read [[MEM]][%c0_i32] : <4 x i32, i32>
-  %2 = arc.memory_read %mem[%c0_i32] : <4 x i32, i32>
-
-  // CHECK-NEXT: arc.memory_write [[MEM]][%c0_i32], %c0_i32 : <4 x i32, i32>
-  arc.memory_write %mem[%c0_i32], %c0_i32 : <4 x i32, i32>
 }
 arc.define @identity(%arg0: i32, %arg1: i32) -> (i32, i32) {
   arc.output %arg0, %arg1 : i32, i32

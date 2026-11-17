@@ -339,11 +339,16 @@ Value ModuleLowering::getAllocatedState(OpResult result) {
   if (auto alloc = allocatedStates.lookup(result))
     return alloc;
 
-  // Handle memories.
+  // Memories are stored as an array of their words. Mark the state as a
+  // memory such that it is reported as such in the model's metadata.
   if (auto memOp = dyn_cast<MemoryOp>(result.getOwner())) {
-    auto alloc =
-        AllocMemoryOp::create(allocBuilder, memOp.getLoc(), memOp.getType(),
-                              ValueRange{}, memOp->getAttrs());
+    auto memType = memOp.getType();
+    auto arrayType =
+        hw::ArrayType::get(memType.getWordType(), memType.getNumWords());
+    auto alloc = AllocStateOp::create(allocBuilder, memOp.getLoc(),
+                                      RefType::get(arrayType, RefKind::State));
+    alloc->setAttrs(memOp->getAttrs());
+    alloc->setAttr("memory", allocBuilder.getUnitAttr());
     allocatedStates.insert({result, alloc});
     return alloc;
   }
@@ -430,6 +435,62 @@ Value ModuleLowering::requireLoweredValue(Value value, Phase phase,
 //===----------------------------------------------------------------------===//
 // Operation Lowering
 //===----------------------------------------------------------------------===//
+
+/// Return a condition that indicates whether `address` is a valid word index of
+/// the memory array referenced by `memory`, or null if all possible addresses
+/// are valid.
+static Value getMemoryAddressInBounds(OpBuilder &builder, Location loc,
+                                      Value memory, Value address) {
+  auto arrayType =
+      cast<hw::ArrayType>(cast<RefType>(memory.getType()).getType());
+  auto numWords = arrayType.getNumElements();
+  auto addressWidth = cast<IntegerType>(address.getType()).getWidth();
+  if (addressWidth < 64 && (uint64_t(1) << addressWidth) <= numWords)
+    return {};
+  auto limit =
+      hw::ConstantOp::create(builder, loc, address.getType(), numWords);
+  return comb::ICmpOp::create(builder, loc, comb::ICmpPredicate::ult, address,
+                              limit);
+}
+
+/// Return a reference to the word at `address` of the memory array referenced
+/// by `memory`. Accessing an out-of-bounds word is undefined behavior.
+static Value getMemoryWord(OpBuilder &builder, Location loc, Value memory,
+                           Value address) {
+  auto index = arith::IndexCastUIOp::create(builder, loc,
+                                            builder.getIndexType(), address);
+  return RefArrayElementOp::create(builder, loc, memory, index);
+}
+
+/// Read a word from a memory. Out-of-bounds reads produce zero. The word is
+/// loaded unconditionally from address zero instead, which avoids a branch.
+static Value readMemory(OpBuilder &builder, Location loc, Value memory,
+                        Value address) {
+  auto inBounds = getMemoryAddressInBounds(builder, loc, memory, address);
+  if (inBounds) {
+    auto zero = hw::ConstantOp::create(builder, loc, address.getType(), 0);
+    address = comb::MuxOp::create(builder, loc, inBounds, address, zero);
+  }
+  auto word = getMemoryWord(builder, loc, memory, address);
+  Value value = RefLoadOp::create(builder, loc, word);
+  if (inBounds) {
+    auto zero = hw::ConstantOp::create(builder, loc, value.getType(), 0);
+    value = comb::MuxOp::create(builder, loc, inBounds, value, zero);
+  }
+  return value;
+}
+
+/// Write a word to a memory. Out-of-bounds writes are skipped.
+static void writeMemory(OpBuilder &builder, Location loc, Value memory,
+                        Value address, Value data) {
+  OpBuilder::InsertionGuard guard(builder);
+  if (auto inBounds = getMemoryAddressInBounds(builder, loc, memory, address)) {
+    auto ifOp = scf::IfOp::create(builder, loc, inBounds, false);
+    builder.setInsertionPoint(ifOp.thenYield());
+  }
+  auto word = getMemoryWord(builder, loc, memory, address);
+  RefStoreOp::create(builder, loc, data, word);
+}
 
 /// Create a new `scf.if` operation with the given builder, or reuse a previous
 /// `scf.if` if the builder's insertion point is located right after it.
@@ -798,8 +859,7 @@ LogicalResult OpLowering::lower(MemoryOp op) {
           ConstantOp::create(module.builder, write.getLoc(), mask.getType(),
                              -1),
           true);
-      auto oldData =
-          MemoryReadOp::create(module.builder, write.getLoc(), state, address);
+      auto oldData = readMemory(module.builder, write.getLoc(), state, address);
       auto oldMasked = comb::AndOp::create(module.builder, write.getLoc(),
                                            maskInv, oldData, true);
       auto newMasked =
@@ -809,7 +869,7 @@ LogicalResult OpLowering::lower(MemoryOp op) {
     }
 
     // Actually write to the memory.
-    MemoryWriteOp::create(module.builder, write.getLoc(), state, address, data);
+    writeMemory(module.builder, write.getLoc(), state, address, data);
   }
 
   return success();
@@ -1525,8 +1585,7 @@ Value OpLowering::lowerValue(MemoryReadPortOp op, OpResult result,
   }
 
   auto state = module.getAllocatedState(memOp->getResult(0));
-  return MemoryReadOp::create(module.getBuilder(phase), result.getLoc(), state,
-                              address);
+  return readMemory(module.getBuilder(phase), result.getLoc(), state, address);
 }
 
 /// Handle uses of `seq.initial` values computed during the initial phase. This

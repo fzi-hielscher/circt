@@ -1397,7 +1397,6 @@ void LowerArcToLLVMPass::runOnOperation() {
   // Arc patterns.
   // clang-format off
   patterns.add<
-    AllocStateLikeOpLowering<arc::AllocMemoryOp>,
     AllocStateLikeOpLowering<arc::AllocStateOp>,
     AllocStateLikeOpLowering<arc::RootInputOp>,
     AllocStateLikeOpLowering<arc::RootOutputOp>,

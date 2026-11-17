@@ -65,7 +65,7 @@ LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
   Value arcContext = block->getArgument(0);
   SmallVector<Operation *> ops;
   auto result = modelOp.walk([&](Operation *op) {
-    if (!isa<AllocStateOp, RootInputOp, RootOutputOp, AllocMemoryOp>(op))
+    if (!isa<AllocStateOp, RootInputOp, RootOutputOp>(op))
       return WalkResult::advance();
     if (op->getBlock() != block) {
       op->emitOpError("must be located in the body of the model");
@@ -103,40 +103,21 @@ LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
   OpBuilder builder(modelOp);
   SmallVector<std::pair<Value, IntegerAttr>> gettersToCreate;
   for (auto *op : ops) {
-    if (isa<AllocStateOp, RootInputOp, RootOutputOp>(op)) {
-      auto result = op->getResult(0);
-      auto valueType = cast<RefType>(result.getType()).getType();
-      auto layout = dataLayout.getStateLayout(valueType);
-      if (!layout)
-        return op->emitOpError("cannot determine the memory layout of ")
-               << valueType;
-      if (failed(checkAlignment(op, layout->alignment)))
-        return failure();
-      auto offset = builder.getI32IntegerAttr(
-          allocBytes(layout->size, layout->alignment));
-      op->setAttr("offset", offset);
-      gettersToCreate.emplace_back(result, offset);
-      if (insertTraceTaps)
-        if (auto allocStateOp = dyn_cast<AllocStateOp>(op))
-          tapNamedState(allocStateOp, offset);
-      continue;
-    }
-
-    auto memOp = cast<AllocMemoryOp>(op);
-    auto memType = memOp.getType();
-    auto wordType = memType.getWordType();
-    auto stride = dataLayout.getMemoryStride(memType);
-    auto alignment = dataLayout.getTypeAlignment(wordType);
-    if (!stride || !alignment)
+    auto result = op->getResult(0);
+    auto valueType = cast<RefType>(result.getType()).getType();
+    auto layout = dataLayout.getStateLayout(valueType);
+    if (!layout)
       return op->emitOpError("cannot determine the memory layout of ")
-             << wordType;
-    if (failed(checkAlignment(op, *alignment)))
+             << valueType;
+    if (failed(checkAlignment(op, layout->alignment)))
       return failure();
-    unsigned numBytes = memType.getNumWords() * *stride;
-    auto offset = builder.getI32IntegerAttr(allocBytes(numBytes, *alignment));
+    auto offset =
+        builder.getI32IntegerAttr(allocBytes(layout->size, layout->alignment));
     op->setAttr("offset", offset);
-    op->setAttr("stride", builder.getI32IntegerAttr(*stride));
-    gettersToCreate.emplace_back(memOp, offset);
+    gettersToCreate.emplace_back(result, offset);
+    if (insertTraceTaps)
+      if (auto allocStateOp = dyn_cast<AllocStateOp>(op))
+        tapNamedState(allocStateOp, offset);
   }
 
   // Replace every use of the allocated state with a local accessor.
@@ -157,6 +138,9 @@ LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
 /// preserve the association between the write operations and the signal.
 void AllocateStatePass::tapNamedState(AllocStateOp allocOp,
                                       IntegerAttr offset) {
+  // Memories are not traced.
+  if (allocOp->hasAttr("memory"))
+    return;
   TraceTapAttr tapAttr;
   auto valueType = allocOp.getType().getType();
   auto typeAttr = TypeAttr::get(valueType);

@@ -35,9 +35,9 @@ arc.model @Bar io !hw.modty<> storageBytes 9001  {
   // CHECK-NEXT: "offset": 48
   // CHECK-NEXT: "numBits": 17
   // CHECK-NEXT: "type": "memory"
-  // CHECK-NEXT: "stride": 3
+  // CHECK-NEXT: "stride": 4
   // CHECK-NEXT: "depth": 5
-  arc.alloc_memory {name = "y", offset = 48, stride = 3} : !arc.memory<5 x i17, i3>
+  arc.alloc_state {memory, name = "y", offset = 48} : !arc.ref<!hw.array<5xi17>, state>
 
   // CHECK:      "name": "z"
   // CHECK-NEXT: "offset": 92

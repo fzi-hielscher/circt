@@ -13,6 +13,7 @@
 #include "circt/Dialect/Arc/ModelInfo.h"
 #include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
+#include "circt/Dialect/HW/HWTypes.h"
 #include "llvm/Support/JSON.h"
 
 using namespace mlir;
@@ -24,7 +25,7 @@ LogicalResult circt::arc::collectStates(ModelOp modelOp,
                                         ArcDataLayout &dataLayout) {
   for (auto &opRef : modelOp.getBodyBlock()) {
     Operation *op = &opRef;
-    if (!isa<AllocStateOp, RootInputOp, RootOutputOp, AllocMemoryOp>(op))
+    if (!isa<AllocStateOp, RootInputOp, RootOutputOp>(op))
       continue;
 
     SmallVector<StringAttr> names;
@@ -48,6 +49,28 @@ LogicalResult circt::arc::collectStates(ModelOp modelOp,
           "without allocated offset; run state allocation first");
 
     StateInfo stateInfo;
+
+    // Memories are allocated as arrays of their words.
+    if (op->hasAttr("memory")) {
+      auto arrayType = cast<hw::ArrayType>(
+          cast<RefType>(op->getResult(0).getType()).getType());
+      auto stride = dataLayout.getArrayStride(arrayType);
+      if (!stride)
+        return op->emitOpError("cannot determine the memory layout of ")
+               << arrayType;
+      stateInfo.type = StateInfo::Memory;
+      stateInfo.offset = opOffset.getValue().getZExtValue();
+      stateInfo.numBits =
+          cast<IntegerType>(arrayType.getElementType()).getWidth();
+      stateInfo.memoryStride = *stride;
+      stateInfo.memoryDepth = arrayType.getNumElements();
+      for (auto name : names) {
+        stateInfo.name = name.getValue();
+        states.push_back(stateInfo);
+      }
+      continue;
+    }
+
     if (isa<AllocStateOp, RootInputOp, RootOutputOp>(op)) {
       auto result = op->getResult(0);
       stateInfo.type = StateInfo::Register;
@@ -72,25 +95,6 @@ LogicalResult circt::arc::collectStates(ModelOp modelOp,
                  << valueType;
         stateInfo.numBits = *size * 8;
       }
-      for (auto name : names) {
-        stateInfo.name = name.getValue();
-        states.push_back(stateInfo);
-      }
-      continue;
-    }
-
-    if (auto memOp = dyn_cast<AllocMemoryOp>(op)) {
-      auto stride = op->getAttrOfType<IntegerAttr>("stride");
-      if (!stride)
-        return op->emitOpError(
-            "without allocated stride; run state allocation first");
-      auto memType = memOp.getType();
-      auto intType = memType.getWordType();
-      stateInfo.type = StateInfo::Memory;
-      stateInfo.offset = opOffset.getValue().getZExtValue();
-      stateInfo.numBits = intType.getWidth();
-      stateInfo.memoryStride = stride.getValue().getZExtValue();
-      stateInfo.memoryDepth = memType.getNumWords();
       for (auto name : names) {
         stateInfo.name = name.getValue();
         states.push_back(stateInfo);

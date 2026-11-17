@@ -92,84 +92,6 @@ static Value createByteOffset(OpBuilder &builder, Location loc, Value ptr,
                              builder.getI8Type(), ptr, offset);
 }
 
-struct MemoryAccess {
-  Value ptr;
-  Value withinBounds;
-};
-
-static MemoryAccess prepareMemoryAccess(Location loc, Value memory,
-                                        Value address, MemoryType type,
-                                        uint64_t stride,
-                                        ConversionPatternRewriter &rewriter) {
-  auto zextAddrType = rewriter.getIntegerType(
-      cast<IntegerType>(address.getType()).getWidth() + 1);
-  Value addr = LLVM::ZExtOp::create(rewriter, loc, zextAddrType, address);
-  Value addrLimit = LLVM::ConstantOp::create(
-      rewriter, loc, zextAddrType,
-      rewriter.getIntegerAttr(zextAddrType, type.getNumWords()));
-  Value withinBounds = LLVM::ICmpOp::create(
-      rewriter, loc, LLVM::ICmpPredicate::ult, addr, addrLimit);
-  Value ptr = LLVM::GEPOp::create(
-      rewriter, loc, LLVM::LLVMPointerType::get(memory.getContext()),
-      LLVM::LLVMArrayType::get(rewriter.getI8Type(), stride), memory,
-      ValueRange{addr});
-  return {ptr, withinBounds};
-}
-
-struct MemoryReadOpLowering : public ArcLayoutPattern<arc::MemoryReadOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-  LogicalResult
-  matchAndRewrite(arc::MemoryReadOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto type = typeConverter->convertType(op.getType());
-    auto memoryType = cast<MemoryType>(op.getMemory().getType());
-    auto stride = dataLayout.getMemoryStride(memoryType);
-    assert(stride && "memory words should be storable");
-    auto access = prepareMemoryAccess(op.getLoc(), adaptor.getMemory(),
-                                      adaptor.getAddress(), memoryType, *stride,
-                                      rewriter);
-
-    // Only attempt to read the memory if the address is within bounds,
-    // otherwise produce a zero value.
-    rewriter.replaceOpWithNewOp<scf::IfOp>(
-        op, access.withinBounds,
-        [&](auto &builder, auto loc) {
-          Value loadOp = LLVM::LoadOp::create(
-              builder, loc, memoryType.getWordType(), access.ptr);
-          scf::YieldOp::create(builder, loc, loadOp);
-        },
-        [&](auto &builder, auto loc) {
-          Value zeroValue = LLVM::ConstantOp::create(
-              builder, loc, type, builder.getIntegerAttr(type, 0));
-          scf::YieldOp::create(builder, loc, zeroValue);
-        });
-    return success();
-  }
-};
-
-struct MemoryWriteOpLowering : public ArcLayoutPattern<arc::MemoryWriteOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-  LogicalResult
-  matchAndRewrite(arc::MemoryWriteOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto memoryType = cast<MemoryType>(op.getMemory().getType());
-    auto stride = dataLayout.getMemoryStride(memoryType);
-    assert(stride && "memory words should be storable");
-    auto access = prepareMemoryAccess(op.getLoc(), adaptor.getMemory(),
-                                      adaptor.getAddress(), memoryType, *stride,
-                                      rewriter);
-    auto enable = access.withinBounds;
-
-    // Only attempt to write the memory if the address is within bounds.
-    rewriter.replaceOpWithNewOp<scf::IfOp>(
-        op, enable, [&](auto &builder, auto loc) {
-          LLVM::StoreOp::create(builder, loc, adaptor.getData(), access.ptr);
-          scf::YieldOp::create(builder, loc);
-        });
-    return success();
-  }
-};
-
 //===----------------------------------------------------------------------===//
 // Reference Patterns
 //===----------------------------------------------------------------------===//
@@ -529,7 +451,7 @@ void LowerArcLayoutPass::runOnOperation() {
     }
   }
 
-  // References and memories become plain pointers. HW types map to
+  // References become plain pointers. HW types map to
   // their LLVM counterparts, such that loaded aggregates can be assembled.
   // Every other type remains unchanged.
   DataLayout mlirDataLayout = DataLayout::closest(getOperation());
@@ -546,9 +468,6 @@ void LowerArcLayoutPass::runOnOperation() {
   converter.addConversion([&](RefType type) {
     return LLVM::LLVMPointerType::get(type.getContext());
   });
-  converter.addConversion([&](MemoryType type) {
-    return LLVM::LLVMPointerType::get(type.getContext());
-  });
   auto materialize = [](OpBuilder &builder, Type type, ValueRange inputs,
                         Location loc) -> Value {
     if (inputs.size() != 1)
@@ -561,10 +480,9 @@ void LowerArcLayoutPass::runOnOperation() {
 
   ConversionTarget target(getContext());
   target.markUnknownOpDynamicallyLegal([](Operation *) { return true; });
-  target
-      .addIllegalOp<MemoryReadOp, MemoryWriteOp, RefAllocOp, RefArrayElementOp,
-                    RefArraySliceOp, RefCopyOp, RefFieldOp, RefGetGlobalOp,
-                    RefGlobalOp, RefKindCastOp, RefLoadOp, RefStoreOp>();
+  target.addIllegalOp<RefAllocOp, RefArrayElementOp, RefArraySliceOp, RefCopyOp,
+                      RefFieldOp, RefGetGlobalOp, RefGlobalOp, RefKindCastOp,
+                      RefLoadOp, RefStoreOp>();
   // Casts from array references to LLVM arrays load the array. These are
   // inserted by the InsertRuntime pass.
   target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([](Operation *op) {
@@ -578,8 +496,6 @@ void LowerArcLayoutPass::runOnOperation() {
                                                               &getContext());
   // clang-format off
   patterns.add<
-    MemoryReadOpLowering,
-    MemoryWriteOpLowering,
     RefAllocOpLowering,
     RefArrayElementOpLowering,
     RefArraySliceOpLowering,

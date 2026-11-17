@@ -30,18 +30,18 @@ arc.model @test io !hw.modty<input x : i1, output y : i1> {
   // CHECK-NEXT: arc.alloc_state {offset = 16 : i32}
   // CHECK-NEXT: arc.alloc_state {offset = 32 : i32}
   // CHECK-NEXT: arc.alloc_state {offset = 1168 : i32}
-  arc.alloc_memory : !arc.memory<4 x i1, i1>
-  arc.alloc_memory : !arc.memory<4 x i8, i1>
-  arc.alloc_memory : !arc.memory<4 x i16, i1>
-  arc.alloc_memory : !arc.memory<4 x i32, i1>
-  arc.alloc_memory : !arc.memory<4 x i64, i1>
-  arc.alloc_memory : !arc.memory<4 x i9001, i1>
-  // CHECK-NEXT: arc.alloc_memory {offset = 1169 : i32, stride = 1 : i32} : !arc.memory<4 x i1, i1>
-  // CHECK-NEXT: arc.alloc_memory {offset = 1173 : i32, stride = 1 : i32} : !arc.memory<4 x i8, i1>
-  // CHECK-NEXT: arc.alloc_memory {offset = 1178 : i32, stride = 2 : i32} : !arc.memory<4 x i16, i1>
-  // CHECK-NEXT: arc.alloc_memory {offset = 1188 : i32, stride = 4 : i32} : !arc.memory<4 x i32, i1>
-  // CHECK-NEXT: arc.alloc_memory {offset = 1208 : i32, stride = 8 : i32} : !arc.memory<4 x i64, i1>
-  // CHECK-NEXT: arc.alloc_memory {offset = 1248 : i32, stride = 1136 : i32} : !arc.memory<4 x i9001, i1>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi1>, state>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi8>, state>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi16>, state>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi32>, state>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi64>, state>
+  arc.alloc_state {memory} : !arc.ref<!hw.array<4xi9001>, state>
+  // CHECK-NEXT: arc.alloc_state {memory, offset = 1169 : i32} : !arc.ref<!hw.array<4xi1>, state>
+  // CHECK-NEXT: arc.alloc_state {memory, offset = 1173 : i32} : !arc.ref<!hw.array<4xi8>, state>
+  // CHECK-NEXT: arc.alloc_state {memory, offset = 1178 : i32} : !arc.ref<!hw.array<4xi16>, state>
+  // CHECK-NEXT: arc.alloc_state {memory, offset = 1188 : i32} : !arc.ref<!hw.array<4xi32>, state>
+  // CHECK-NEXT: arc.alloc_state {memory, offset = 1208 : i32} : !arc.ref<!hw.array<4xi64>, state>
+  // CHECK-NEXT: arc.alloc_state {memory, offset = 1248 : i32} : !arc.ref<!hw.array<4xi9001>, state>
   arc.root_input "x" : !arc.ref<i1, state>
   arc.root_output "y" : !arc.ref<i1, state>
   // CHECK-NEXT: arc.root_input "x" {offset = 5792 : i32}

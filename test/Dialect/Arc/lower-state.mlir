@@ -257,18 +257,20 @@ hw.module.extern private @BlackBoxExt(in %p: i42, in %q: i42, out r: i42, out s:
 
 // CHECK-LABEL: arc.model @MemoryInputToOutput
 hw.module @MemoryInputToOutput(in %clock: !seq.clock, in %a: i2, in %b: i42, out c: i42) {
-  // CHECK: [[MEM:%.+]] = arc.alloc_memory
+  // CHECK: [[MEM:%.+]] = arc.alloc_state {memory}
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[A:%.+]] = arc.ref.load %in_a
   // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI2AndI42Arc([[A]], [[B]])
-  // CHECK:   arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
+  // CHECK:   [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:   arc.ref.store [[TMP]]#1, [[ELEM]]
   // CHECK: }
   %mem = arc.memory <4 x i42, i2>
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
   arc.memory_write_port %mem, @IdI2AndI42Arc(%a, %b) clock %clock latency 1 : <4 x i42, i2>, i2, i42
   // CHECK: [[A:%.+]] = arc.ref.load %in_a
-  // CHECK: [[TMP:%.+]] = arc.memory_read [[MEM]][[[A]]]
+  // CHECK: [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT: [[TMP:%.+]] = arc.ref.load [[ELEM]]
   // CHECK: arc.ref.store [[TMP]], %out_c
   hw.output %0 : i42
 }
@@ -276,21 +278,23 @@ hw.module @MemoryInputToOutput(in %clock: !seq.clock, in %a: i2, in %b: i42, out
 // CHECK-LABEL: arc.model @MemoryReadBeforeUpdate
 hw.module @MemoryReadBeforeUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1, out c: i42) {
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
-  // CHECK: [[MEM:%.+]] = arc.alloc_memory
+  // CHECK: [[MEM:%.+]] = arc.alloc_state {memory}
   // Port ops are ignored. Writes are lowered with `arc.memory`, reads when they
   // are used by an op.
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
   arc.memory_write_port %mem, @IdI2AndI42Arc(%a, %b) clock %clock latency 1 : <4 x i42, i2>, i2, i42
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[A:%.+]] = arc.ref.load %in_a
-  // CHECK:   [[TMP1:%.+]] = arc.memory_read [[MEM]][[[A]]]
+  // CHECK:   [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:   [[TMP1:%.+]] = arc.ref.load [[ELEM]]
   // CHECK:   [[TMP2:%.+]] = arc.call @IdI42Arc([[TMP1]])
   // CHECK:   arc.ref.store [[TMP2]], [[Q0]]
   %q0 = arc.state @IdI42Arc(%0) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
   // CHECK:   [[A:%.+]] = arc.ref.load %in_a
   // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI2AndI42Arc([[A]], [[B]])
-  // CHECK:   arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
+  // CHECK:   [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:   arc.ref.store [[TMP]]#1, [[ELEM]]
   %mem = arc.memory <4 x i42, i2>
   // CHECK: }
   // CHECK: [[Q0_NEW:%.+]] = arc.ref.load [[Q0]]
@@ -300,19 +304,21 @@ hw.module @MemoryReadBeforeUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, 
 
 // CHECK-LABEL: arc.model @MemoryReadAfterUpdate
 hw.module @MemoryReadAfterUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1, out c: i42) {
-  // CHECK: [[MEM:%.+]] = arc.alloc_memory
+  // CHECK: [[MEM:%.+]] = arc.alloc_state {memory}
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // Port ops are ignored. Writes are lowered with `arc.memory`, reads when they
   // are used by an op.
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
   arc.memory_write_port %mem, @IdI2AndI42Arc(%a, %b) clock %clock latency 1 : <4 x i42, i2>, i2, i42
   // CHECK: [[A:%.+]] = arc.ref.load %in_a
-  // CHECK: [[READ_OLD:%.+]] = arc.memory_read [[MEM]][[[A]]]
+  // CHECK: [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT: [[READ_OLD:%.+]] = arc.ref.load [[ELEM]]
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[A:%.+]] = arc.ref.load %in_a
   // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI2AndI42Arc([[A]], [[B]])
-  // CHECK:   arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
+  // CHECK:   [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:   arc.ref.store [[TMP]]#1, [[ELEM]]
   %mem = arc.memory <4 x i42, i2>
   // CHECK:   [[TMP:%.+]] = arc.call @IdI42Arc([[READ_OLD]])
   // CHECK:   arc.ref.store [[TMP]], [[Q0]]
@@ -325,14 +331,15 @@ hw.module @MemoryReadAfterUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, i
 
 // CHECK-LABEL: arc.model @MemoryEnable
 hw.module @MemoryEnable(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1) {
-  // CHECK: [[MEM:%.+]] = arc.alloc_memory
+  // CHECK: [[MEM:%.+]] = arc.alloc_state {memory}
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[A:%.+]] = arc.ref.load %in_a
   // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[EN:%.+]] = arc.ref.load %in_en
   // CHECK:   [[TMP:%.+]]:3 = arc.call @IdI2AndI42AndI1Arc([[A]], [[B]], [[EN]])
   // CHECK:   scf.if [[TMP]]#2 {
-  // CHECK:     arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
+  // CHECK:     [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:     arc.ref.store [[TMP]]#1, [[ELEM]]
   // CHECK:   }
   // CHECK: }
   %mem = arc.memory <4 x i42, i2>
@@ -341,7 +348,7 @@ hw.module @MemoryEnable(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1
 
 // CHECK-LABEL: arc.model @MemoryEnableAndMask
 hw.module @MemoryEnableAndMask(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1, in %mask: i42) {
-  // CHECK: [[MEM:%.+]] = arc.alloc_memory
+  // CHECK: [[MEM:%.+]] = arc.alloc_state {memory}
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[A:%.+]] = arc.ref.load %in_a
   // CHECK:   [[B:%.+]] = arc.ref.load %in_b
@@ -351,11 +358,13 @@ hw.module @MemoryEnableAndMask(in %clock: !seq.clock, in %a: i2, in %b: i42, in 
   // CHECK:   scf.if [[TMP]]#2 {
   // CHECK:     [[ALL_ONES:%.+]] = hw.constant -1
   // CHECK:     [[MASK_INV:%.+]] = comb.xor bin [[TMP]]#3, [[ALL_ONES]]
-  // CHECK:     [[DATA_OLD:%.+]] = arc.memory_read [[MEM]][[[TMP]]#0]
+  // CHECK:     [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:     [[DATA_OLD:%.+]] = arc.ref.load [[ELEM]]
   // CHECK:     [[MASKED_OLD:%.+]] = comb.and bin [[MASK_INV]], [[DATA_OLD]]
   // CHECK:     [[MASKED_NEW:%.+]] = comb.and bin [[TMP]]#3, [[TMP]]#1
   // CHECK:     [[DATA_NEW:%.+]] = comb.or bin [[MASKED_OLD]], [[MASKED_NEW]]
-  // CHECK:     arc.memory_write [[MEM]][[[TMP]]#0], [[DATA_NEW]]
+  // CHECK:     [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK-NEXT:     arc.ref.store [[DATA_NEW]], [[ELEM]]
   // CHECK:   }
   // CHECK: }
   %mem = arc.memory <4 x i42, i2>
@@ -1010,4 +1019,39 @@ hw.module @SignalComputedInit(out o : i8) {
   // CHECK-NEXT: }
   // CHECK:      [[X:%.+]] = arc.ref.load [[S]]
   // CHECK-NEXT: arc.ref.store [[X]], %out_o
+}
+
+// Memories whose address space exceeds their depth guard against
+// out-of-bounds accesses: reads produce zero and writes are skipped.
+// CHECK-LABEL: arc.model @MemoryOutOfBounds
+hw.module @MemoryOutOfBounds(in %clock: !seq.clock, in %a: i3, in %b: i42, out c: i42) {
+  // CHECK: [[MEM:%.+]] = arc.alloc_state {memory} : !arc.ref<!hw.array<5xi42>, state>
+  // CHECK: scf.if {{%.+}} {
+  // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI3AndI42Arc
+  // CHECK:   [[FIVE:%.+]] = hw.constant -3 : i3
+  // CHECK:   [[INB:%.+]] = comb.icmp ult [[TMP]]#0, [[FIVE]]
+  // CHECK:   scf.if [[INB]] {
+  // CHECK:     [[ELEM:%.+]] = arc.ref.array_element [[MEM]][{{%.+}}]
+  // CHECK:     arc.ref.store [[TMP]]#1, [[ELEM]]
+  // CHECK:   }
+  // CHECK: }
+  %mem = arc.memory <5 x i42, i3>
+  %0 = arc.memory_read_port %mem[%a] : <5 x i42, i3>
+  arc.memory_write_port %mem, @IdI3AndI42Arc(%a, %b) clock %clock latency 1 : <5 x i42, i3>, i3, i42
+  // CHECK: [[A:%.+]] = arc.ref.load %in_a
+  // CHECK: [[FIVE:%.+]] = hw.constant -3 : i3
+  // CHECK: [[INB:%.+]] = comb.icmp ult [[A]], [[FIVE]]
+  // CHECK: [[ADDR0:%.+]] = hw.constant 0 : i3
+  // CHECK: [[ADDR:%.+]] = comb.mux [[INB]], [[A]], [[ADDR0]]
+  // CHECK: [[IDX:%.+]] = arith.index_castui [[ADDR]]
+  // CHECK: [[ELEM:%.+]] = arc.ref.array_element [[MEM]][[[IDX]]]
+  // CHECK: [[WORD:%.+]] = arc.ref.load [[ELEM]]
+  // CHECK: [[ZERO:%.+]] = hw.constant 0 : i42
+  // CHECK: [[READ:%.+]] = comb.mux [[INB]], [[WORD]], [[ZERO]]
+  // CHECK: arc.ref.store [[READ]], %out_c
+  hw.output %0 : i42
+}
+
+arc.define @IdI3AndI42Arc(%arg0: i3, %arg1: i42) -> (i3, i42) {
+  arc.output %arg0, %arg1 : i3, i42
 }

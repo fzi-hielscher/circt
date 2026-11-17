@@ -403,38 +403,6 @@ def MemoryWritePortOp : ArcOp<"memory_write_port", [
   }];
 }
 
-def MemoryReadOp : ArcOp<"memory_read", [
-  MemoryEffects<[MemRead]>,
-  MemoryAndDataTypesMatch<"memory", "data">,
-  MemoryAndAddressTypesMatch<"memory", "address">
-]> {
-  let summary = "Read a word from a memory";
-  let arguments = (ins
-    MemoryType:$memory,
-    AnyInteger:$address
-  );
-  let results = (outs AnyInteger:$data);
-  let assemblyFormat = [{
-    $memory `[` $address `]` attr-dict `:` type($memory)
-  }];
-}
-
-def MemoryWriteOp : ArcOp<"memory_write", [
-  MemoryEffects<[MemWrite]>,
-  MemoryAndDataTypesMatch<"memory", "data">,
-  MemoryAndAddressTypesMatch<"memory", "address">
-]> {
-  let summary = "Write a word to a memory";
-  let arguments = (ins
-    MemoryType:$memory,
-    AnyInteger:$address,
-    AnyInteger:$data
-  );
-  let assemblyFormat = [{
-    $memory `[` $address `]` `,` $data attr-dict `:` type($memory)
-  }];
-}
-
 def InitialOp : ArcOp<"initial", [
     RecursiveMemoryEffects, NoTerminator, NoRegionArguments, SingleBlock,
     HasParent<"ModelOp">
@@ -474,14 +442,6 @@ def AllocStateOp : ArcOp<"alloc_state", [MemoryEffects<[MemAlloc]>]> {
   }];
 }
 
-def AllocMemoryOp : ArcOp<"alloc_memory", [MemoryEffects<[MemAlloc]>]> {
-  let summary = "Allocate a memory";
-  let results = (outs MemoryType:$memory);
-  let assemblyFormat = [{
-    attr-dict `:` qualified(type($memory))
-  }];
-}
-
 def RootInputOp : ArcOp<"root_input", [
   DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>
 ]> {
@@ -508,7 +468,7 @@ def RootOutputOp : ArcOp<"root_output", [
 // Storage Access
 //===----------------------------------------------------------------------===//
 
-def AllocatableType : AnyTypeOf<[StateRefType, MemoryType]>;
+def AllocatableType : AnyTypeOf<[StateRefType]>;
 
 def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
   let summary = "Access an allocated state or memory";

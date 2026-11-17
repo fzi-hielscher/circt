@@ -67,8 +67,6 @@ static Value getPointerWrittenByOp(Operation *op) {
     return getRefRoot(write.getRef());
   if (auto copy = dyn_cast<RefCopyOp>(op))
     return getRefRoot(copy.getDest());
-  if (auto write = dyn_cast<MemoryWriteOp>(op))
-    return write.getMemory();
   return {};
 }
 
@@ -77,8 +75,6 @@ static Value getPointerWrittenByOp(Operation *op) {
 static Value getPointerReadByOp(Operation *op) {
   if (auto read = dyn_cast<RefLoadOp>(op))
     return getRefRoot(read.getRef());
-  if (auto read = dyn_cast<MemoryReadOp>(op))
-    return read.getMemory();
   return {};
 }
 
@@ -148,8 +144,7 @@ void MergeIfsPass::sinkOps(Block &rootBlock) {
       if (auto ptr = getPointerWrittenByOp(subOp)) {
         nextWrite[ptr] = &op;
         opContainsWrites = true;
-      } else if (!isa<RefLoadOp, MemoryReadOp>(subOp) &&
-                 hasSideEffects(subOp)) {
+      } else if (!isa<RefLoadOp>(subOp) && hasSideEffects(subOp)) {
         nextSideEffect = &op;
       }
     });
