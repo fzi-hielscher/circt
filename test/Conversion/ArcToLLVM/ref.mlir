@@ -1,4 +1,4 @@
-// RUN: circt-opt %s --lower-arc-to-llvm | FileCheck %s
+// RUN: circt-opt %s --arc-lower-layout --lower-arc-to-llvm --reconcile-unrealized-casts | FileCheck %s
 
 // Globals hold their constant in the Arc data layout. Array element 0 and the
 // first struct field are at the lowest address.

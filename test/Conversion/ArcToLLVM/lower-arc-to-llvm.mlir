@@ -1,4 +1,4 @@
-// RUN: circt-opt %s --lower-arc-to-llvm | FileCheck %s
+// RUN: circt-opt %s --arc-lower-layout --lower-arc-to-llvm --reconcile-unrealized-casts | FileCheck %s
 
 // CHECK-LABEL: llvm.func @Types(
 // CHECK-SAME:    %arg0: !llvm.ptr
@@ -241,13 +241,11 @@ func.func @issue9171(%arg0: !arc.state<!hw.array<4xi1>>, %idx: i2) -> (i1) {
 
   // Load the array from memory
   // CHECK-NEXT: [[ARRLD:%.+]]  = llvm.load %arg0 : !llvm.ptr -> !llvm.array<4 x i1>
-  // CHECK-NEXT: [[CCLTH:%.+]]  = builtin.unrealized_conversion_cast [[ARRLD]]
-  // CHECK-NEXT: [[CCHTL:%.+]]  = builtin.unrealized_conversion_cast [[CCLTH]]
 
   // Spill the array value on the stack
   // CHECK-NEXT: [[CST1:%.+]]   = llvm.mlir.constant(1 : i32) : i32
   // CHECK-NEXT: [[ALLOCA:%.+]] = llvm.alloca [[CST1]] x !llvm.array<4 x i1>
-  // CHECK-NEXT: llvm.store [[CCHTL]], [[ALLOCA]] : !llvm.array<4 x i1>, !llvm.ptr
+  // CHECK-NEXT: llvm.store [[ARRLD]], [[ALLOCA]] : !llvm.array<4 x i1>, !llvm.ptr
 
   // Write the new value to memory
   // CHECK:      [[CPTR:%.+]]   = llvm.mlir.addressof

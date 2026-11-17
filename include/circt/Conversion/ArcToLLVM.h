@@ -17,6 +17,7 @@ namespace circt {
 #include "circt/Conversion/Passes.h.inc"
 
 std::unique_ptr<OperationPass<ModuleOp>> createLowerArcToLLVMPass();
+std::unique_ptr<OperationPass<ModuleOp>> createLowerArcLayoutPass();
 } // namespace circt
 
 #endif // CIRCT_CONVERSION_ARCTOLLVM_H

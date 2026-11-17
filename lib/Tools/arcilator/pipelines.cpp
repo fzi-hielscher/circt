@@ -25,6 +25,7 @@
 #include "circt/Dialect/Seq/SeqPasses.h"
 #include "circt/Dialect/Sim/SimPasses.h"
 #include "circt/Support/Passes.h"
+#include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
 #include "mlir/Transforms/Passes.h"
 
 using namespace mlir;
@@ -163,7 +164,9 @@ void circt::populateArcToLLVMPipeline(OpPassManager &pm,
     pm.addPass(createLowerArrays());
   }
   pm.addPass(createInferContext());
+  pm.addPass(createLowerArcLayoutPass());
   pm.addPass(createLowerArcToLLVMPass());
+  pm.addPass(createReconcileUnrealizedCastsPass());
   pm.addPass(createCSEPass());
   pm.addPass(arc::createArcCanonicalizer());
 }

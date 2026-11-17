@@ -1,4 +1,5 @@
 add_circt_conversion_library(CIRCTArcToLLVM
+  LowerArcLayout.cpp
   LowerArcToLLVM.cpp
 
   DEPENDS

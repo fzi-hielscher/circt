@@ -809,6 +809,23 @@ def LowerArcToLLVM : Pass<"lower-arc-to-llvm", "mlir::ModuleOp"> {
   ];
 }
 
+def LowerArcLayout : Pass<"arc-lower-layout", "mlir::ModuleOp"> {
+  let summary = "Map Arc references and memories to concrete memory offsets";
+  let description = [{
+    Lower all operations whose lowering depends on the memory layout of Arc's
+    states and buffers to LLVM operations on byte pointers. This is the only
+    pass that queries the Arc data layout. It must run right before the
+    `lower-arc-to-llvm` pass, which converts the remaining references to plain
+    pointers.
+  }];
+  let constructor = "circt::createLowerArcLayoutPass()";
+  let dependentDialects = [
+    "arc::ArcDialect",
+    "mlir::LLVM::LLVMDialect",
+    "mlir::scf::SCFDialect"
+  ];
+}
+
 //===----------------------------------------------------------------------===//
 // ConvertSMTToZ3LLVM
 //===----------------------------------------------------------------------===//

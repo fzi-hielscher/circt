@@ -22,4 +22,5 @@ add_circt_library(CIRCTArcilator
   CIRCTTransforms
   CIRCTVerif
   MLIRLLVMIRTransforms
+  MLIRReconcileUnrealizedCasts
 )
