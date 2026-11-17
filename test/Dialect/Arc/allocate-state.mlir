@@ -23,9 +23,13 @@
 arc.model @test io !hw.modty<input x : i1, output y : i1> {
 ^bb0(%arg0: !arc.context):
   // CHECK-NEXT: ^bb0([[CTX:%.+]]: !arc.context):
-  // CHECK-NOT: arc.alloc_state
-  // CHECK-NOT: arc.root_input
-  // CHECK-NOT: arc.root_output
+  // CHECK-NEXT: [[STATE:%.+]] = arc.context.state [[CTX]] : !arc_state
+  // CHECK-NEXT: [[S0:%.+]] = arc.ref.field [[STATE]]["s0"] : !arc_state
+  // CHECK-NEXT: arc.ref.field [[STATE]]["s1"] : !arc_state
+  // CHECK-NEXT: arc.ref.field [[STATE]]["s2"] : !arc_state
+  // CHECK-NEXT: [[S3:%.+]] = arc.ref.field [[STATE]]["s3"] : !arc_state
+  // CHECK-NEXT: arc.ref.field [[STATE]]["s4"] : !arc_state
+  // CHECK-NEXT: arc.ref.field [[STATE]]["s5"] : !arc_state
   %0 = arc.alloc_state : !arc.ref<i1, state>
   %in_x = arc.root_input "x" : !arc.ref<i1, state>
   %out_y = arc.root_output "y" : !arc.ref<i1, state>
@@ -33,20 +37,17 @@ arc.model @test io !hw.modty<input x : i1, output y : i1> {
   %2 = arc.alloc_state tap {name = "baz"} : !arc.ref<i8, state>
   %3 = arc.alloc_state {memory, name = "mem"} : !arc.ref<!hw.array<4xi32>, state>
 
-  // Each use of a state gets a local accessor.
+  // All uses of a state share a single accessor.
   // CHECK-NEXT: arc.initial {
   arc.initial {
     %c = hw.constant 1 : i16
-    // CHECK: [[STATE:%.+]] = arc.context.state [[CTX]] : !arc_state
-    // CHECK-NEXT: [[FIELD:%.+]] = arc.ref.field [[STATE]]["s3"] : !arc_state
-    // TAPS-NEXT: arc.ref.store {{%.+}}, [[FIELD]] tap @test[0] : !arc.ref<i16, state>
-    // NOTAPS-NEXT: arc.ref.store {{%.+}}, [[FIELD]] : !arc.ref<i16, state>
+    // CHECK: hw.constant
+    // TAPS-NEXT: arc.ref.store {{%.+}}, [[S3]] tap @test[0] : !arc.ref<i16, state>
+    // NOTAPS-NEXT: arc.ref.store {{%.+}}, [[S3]] : !arc.ref<i16, state>
     arc.ref.store %c, %1 : !arc.ref<i16, state>
     // CHECK-NEXT: scf.execute_region {
     scf.execute_region {
-      // CHECK-NEXT: [[STATE:%.+]] = arc.context.state [[CTX]] : !arc_state
-      // CHECK-NEXT: [[FIELD:%.+]] = arc.ref.field [[STATE]]["s0"] : !arc_state
-      // CHECK-NEXT: arc.ref.load [[FIELD]] : !arc.ref<i1, state>
+      // CHECK-NEXT: arc.ref.load [[S0]] : !arc.ref<i1, state>
       %v = arc.ref.load %0 : !arc.ref<i1, state>
       scf.yield
     }

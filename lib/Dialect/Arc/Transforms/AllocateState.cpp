@@ -7,8 +7,8 @@
 //===----------------------------------------------------------------------===//
 //
 // Collect all states allocated in a model into a single state struct. Every
-// allocation becomes a field of the struct, and every use of an allocation is
-// replaced with a reference to the corresponding field of the model state. The
+// allocation becomes a field of the struct, and every allocation is replaced
+// with a reference to the corresponding field of the model state. The
 // pass does not know about the memory layout of the struct. Instead, it
 // attaches symbolic metadata about the states to the model, which the layout
 // lowering later resolves to concrete offsets.
@@ -128,17 +128,16 @@ void AllocateStatePass::runOnOperation() {
   auto structType = hw::StructType::get(context, fields);
   auto stateRefType = RefType::get(structType, RefKind::State);
 
-  // Replace every use of an allocation with a reference to the corresponding
-  // field of the model state. Create the accessors right in front of each
-  // user, such that clock trees can later be extracted into separate functions
-  // without referring to values outside of them.
+  // Replace every allocation with a reference to the corresponding field of the
+  // model state. The accessors are shared by all uses of a state; the
+  // extraction of the initial and final functions clones them as needed.
+  auto builder = ImplicitLocOpBuilder::atBlockBegin(modelOp.getLoc(), block);
+  auto state = ContextStateOp::create(builder, stateRefType, arcContext);
   for (auto [index, op] : llvm::enumerate(ops)) {
-    auto fieldName = fields[index].name;
-    for (auto &use : llvm::make_early_inc_range(op->getResult(0).getUses())) {
-      ImplicitLocOpBuilder builder(op->getLoc(), use.getOwner());
-      auto state = ContextStateOp::create(builder, stateRefType, arcContext);
-      use.set(RefFieldOp::create(builder, state, fieldName));
-    }
+    builder.setInsertionPoint(op);
+    builder.setLoc(op->getLoc());
+    auto field = RefFieldOp::create(builder, state, fields[index].name);
+    op->getResult(0).replaceAllUsesWith(field);
     op->erase();
   }
 
