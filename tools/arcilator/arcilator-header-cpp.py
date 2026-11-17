@@ -234,7 +234,7 @@ def format_signal(state: StateInfo) -> str:
       f"\"{state.name}\"", state.offset, state.numBits,
       f"Signal::{state.typ.value.capitalize()}"
   ]
-  if state.typ == StateType.MEMORY:
+  if state.depth:
     fields += [state.stride, state.depth]
   fields = ", ".join((str(f) for f in fields))
   return f"Signal{{{fields}}}"
@@ -262,7 +262,7 @@ def state_cpp_type_nonmemory(state: StateInfo) -> str:
 
 
 def state_cpp_type(state: StateInfo) -> str:
-  if state.typ == StateType.MEMORY:
+  if state.depth:
     return f"Memory<{state_cpp_type_nonmemory(state)}, {state.stride}, {state.depth}>"
   return state_cpp_type_nonmemory(state)
 

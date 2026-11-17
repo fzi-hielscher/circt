@@ -15,22 +15,27 @@ arc.model @counter io !hw.modty<input clk : i1, output o : i8> storageBytes 4 {
     %0 = arc.alloc_state {offset = 1 : i32} : !arc.ref<i8, state>
     %1 = arc.alloc_state {offset = 2 : i32} : !arc.ref<i1, state>
     %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.ref<i8, state>
-    %2 = arc.context.state_offset %arg0[0] : !arc.ref<i1, state>
+    %state2 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i1>, state>
+    %2 = arc.ref.field %state2["s"] : !arc.ref<!hw.struct<s: i1>, state>
     %3 = arc.ref.load %2 : !arc.ref<i1, state>
-    %4 = arc.context.state_offset %arg0[2] : !arc.ref<i1, state>
+    %state4 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i1>, state>
+    %4 = arc.ref.field %state4["s"] : !arc.ref<!hw.struct<s: i1>, state>
     %5 = arc.ref.load %4 : !arc.ref<i1, state>
     arc.ref.store %3, %4 : !arc.ref<i1, state>
     %6 = comb.xor %5, %3 : i1
     %7 = comb.and %6, %3 : i1
     scf.if %7 {
-        %11 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+        %state11 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i8>, state>
+        %11 = arc.ref.field %state11["s"] : !arc.ref<!hw.struct<s: i8>, state>
         %12 = arc.ref.load %11 : !arc.ref<i8, state>
         %13 = comb.add %12, %c1_i8 : i8
         arc.ref.store %13, %11 : !arc.ref<i8, state>
     }
-    %8 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+    %state8 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i8>, state>
+    %8 = arc.ref.field %state8["s"] : !arc.ref<!hw.struct<s: i8>, state>
     %9 = arc.ref.load %8 : !arc.ref<i8, state>
-    %10 = arc.context.state_offset %arg0[3] : !arc.ref<i8, state>
+    %state10 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i8>, state>
+    %10 = arc.ref.field %state10["s"] : !arc.ref<!hw.struct<s: i8>, state>
     arc.ref.store %9, %10 : !arc.ref<i8, state>
 }
 
@@ -94,21 +99,26 @@ arc.model @counter io !hw.modty<input clk : i1, output o : i8> storageBytes 4 {
     %0 = arc.alloc_state {offset = 1 : i32} : !arc.ref<i8, state>
     %1 = arc.alloc_state {offset = 2 : i32} : !arc.ref<i1, state>
     %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.ref<i8, state>
-    %2 = arc.context.state_offset %arg0[0] : !arc.ref<i1, state>
+    %state2 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i1>, state>
+    %2 = arc.ref.field %state2["s"] : !arc.ref<!hw.struct<s: i1>, state>
     %3 = arc.ref.load %2 : !arc.ref<i1, state>
-    %4 = arc.context.state_offset %arg0[2] : !arc.ref<i1, state>
+    %state4 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i1>, state>
+    %4 = arc.ref.field %state4["s"] : !arc.ref<!hw.struct<s: i1>, state>
     %5 = arc.ref.load %4 : !arc.ref<i1, state>
     arc.ref.store %3, %4 : !arc.ref<i1, state>
     %6 = comb.xor %5, %3 : i1
     %7 = comb.and %6, %3 : i1
     scf.if %7 {
-        %11 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+        %state11 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i8>, state>
+        %11 = arc.ref.field %state11["s"] : !arc.ref<!hw.struct<s: i8>, state>
         %12 = arc.ref.load %11 : !arc.ref<i8, state>
         %13 = comb.add %12, %c1_i8 : i8
         arc.ref.store %13, %11 : !arc.ref<i8, state>
     }
-    %8 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+    %state8 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i8>, state>
+    %8 = arc.ref.field %state8["s"] : !arc.ref<!hw.struct<s: i8>, state>
     %9 = arc.ref.load %8 : !arc.ref<i8, state>
-    %10 = arc.context.state_offset %arg0[3] : !arc.ref<i8, state>
+    %state10 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i8>, state>
+    %10 = arc.ref.field %state10["s"] : !arc.ref<!hw.struct<s: i8>, state>
     arc.ref.store %9, %10 : !arc.ref<i8, state>
 }

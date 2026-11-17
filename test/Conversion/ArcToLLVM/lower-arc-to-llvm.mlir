@@ -28,40 +28,25 @@ func.func @Types(
 }
 // CHECK-NEXT: }
 
+// The model state follows the context at a fixed offset.
 // CHECK-LABEL: llvm.func @StorageTypes(
 // CHECK-SAME:    %arg0: !llvm.ptr
-// CHECK-SAME:  ) -> !llvm.struct<(
-// CHECK-SAME:    ptr
-// CHECK-SAME:    ptr
-// CHECK-SAME:  )> {
-func.func @StorageTypes(%arg0: !arc.context) -> (!arc.ref<i1, state>, !arc.ref<!hw.array<4xi1>, state>) {
-  // State offsets are relative to the model state, which follows the context.
-  %0 = arc.context.state_offset %arg0[42] : !arc.ref<i1, state>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[106]
-  %1 = arc.context.state_offset %arg0[43] : !arc.ref<!hw.array<4xi1>, state>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[107]
-  return %0, %1 : !arc.ref<i1, state>, !arc.ref<!hw.array<4xi1>, state>
-  // CHECK: llvm.return
-}
-// CHECK-NEXT: }
-
-// CHECK-LABEL: llvm.func @StateAllocation(
-// CHECK-SAME:    %arg0: !llvm.ptr) {
-func.func @StateAllocation(%arg0: !arc.context) {
-  // Allocated states only carry metadata and are dropped.
-  arc.root_input "a" {offset = 0} : !arc.ref<i1, state>
-  arc.root_output "b" {offset = 1} : !arc.ref<i2, state>
-  arc.alloc_state {offset = 2} : !arc.ref<i3, state>
-  return
-  // CHECK-NEXT: llvm.return
+// CHECK-SAME:  ) -> !llvm.ptr {
+func.func @StorageTypes(%arg0: !arc.context) -> !arc.ref<!hw.struct<a: i1, b: !hw.array<4xi1>>, state> {
+  %0 = arc.context.state %arg0 : !arc.ref<!hw.struct<a: i1, b: !hw.array<4xi1>>, state>
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[64]
+  return %0 : !arc.ref<!hw.struct<a: i1, b: !hw.array<4xi1>>, state>
+  // CHECK-NEXT: llvm.return [[PTR]]
 }
 // CHECK-NEXT: }
 
 // CHECK-LABEL: llvm.func @StateUpdates(
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateUpdates(%arg0: !arc.context) {
-  %0 = arc.context.state_offset %arg0[0] : !arc.ref<i1, state>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[64]
+  %state0 = arc.context.state %arg0 : !arc.ref<!hw.struct<s: i1>, state>
+  %0 = arc.ref.field %state0["s"] : !arc.ref<!hw.struct<s: i1>, state>
+  // CHECK-NEXT: [[STATE:%.+]] = llvm.getelementptr %arg0[64]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr [[STATE]][0]
   %1 = arc.ref.load %0 : !arc.ref<i1, state>
   // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] <alignment = 1> : !llvm.ptr -> i1
   arc.ref.store %1, %0 : !arc.ref<i1, state>

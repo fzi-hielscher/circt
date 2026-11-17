@@ -114,25 +114,6 @@ struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   }
 };
 
-/// Allocation ops have been placed by the state allocation pass and their
-/// results replaced with explicit accessors. They only remain to provide
-/// metadata about the allocated states and can be dropped.
-template <class ConcreteOp>
-struct AllocStateLikeOpLowering : public OpConversionPattern<ConcreteOp> {
-  using OpConversionPattern<ConcreteOp>::OpConversionPattern;
-  using OpAdaptor = typename ConcreteOp::Adaptor;
-
-  LogicalResult
-  matchAndRewrite(ConcreteOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    if (!op->hasAttr("offset") || !op->use_empty())
-      return rewriter.notifyMatchFailure(
-          op, "state must be allocated before lowering");
-    rewriter.eraseOp(op);
-    return success();
-  }
-};
-
 struct AsContextOpLowering : public OpConversionPattern<arc::AsContextOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult
@@ -226,15 +207,15 @@ struct TimeToIntOpLowering : public OpConversionPattern<llhd::TimeToIntOp> {
 // Memory and Storage Lowering
 //===----------------------------------------------------------------------===//
 
-struct ContextStateOffsetOpLowering
-    : public OpConversionPattern<arc::ContextStateOffsetOp> {
+struct ContextStateOpLowering
+    : public OpConversionPattern<arc::ContextStateOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult
-  matchAndRewrite(arc::ContextStateOffsetOp op, OpAdaptor adaptor,
+  matchAndRewrite(arc::ContextStateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    rewriter.replaceOp(
-        op, createContextGEP(rewriter, op.getLoc(), adaptor.getArcContext(),
-                             arc::kStateOffset + op.getOffset()));
+    rewriter.replaceOp(op, createContextGEP(rewriter, op.getLoc(),
+                                            adaptor.getArcContext(),
+                                            arc::kStateOffset));
     return success();
   }
 };
@@ -1397,9 +1378,6 @@ void LowerArcToLLVMPass::runOnOperation() {
   // Arc patterns.
   // clang-format off
   patterns.add<
-    AllocStateLikeOpLowering<arc::AllocStateOp>,
-    AllocStateLikeOpLowering<arc::RootInputOp>,
-    AllocStateLikeOpLowering<arc::RootOutputOp>,
     AsContextOpLowering,
     ClockGateOpLowering,
     ClockInvOpLowering,
@@ -1414,7 +1392,7 @@ void LowerArcToLLVMPass::runOnOperation() {
     SeqConstClockLowering,
     SetNextWakeupOpLowering,
     SimSetTimeOpLowering,
-    ContextStateOffsetOpLowering,
+    ContextStateOpLowering,
     TerminateOpLowering,
     TimeToIntOpLowering,
     ZeroCountOpLowering

@@ -138,6 +138,15 @@ struct ArcToLLVMOptions : mlir::PassPipelineOptions<ArcToLLVMOptions> {
 void populateArcToLLVMPipeline(mlir::OpPassManager &pm,
                                const ArcToLLVMOptions &options = {});
 
+/// The first half of `populateArcToLLVMPipeline`, up to and including the
+/// lowering of the memory layout. Afterwards, the layout of the model states is
+/// resolved and model metadata can be exported.
+void populateArcLayoutLoweringPipeline(mlir::OpPassManager &pm,
+                                       const ArcToLLVMOptions &options = {});
+
+/// The second half of `populateArcToLLVMPipeline`, which lowers to LLVM.
+void populateArcLLVMLoweringPipeline(mlir::OpPassManager &pm);
+
 } // namespace circt
 
 #endif // TOOLS_ARCILATOR_PIPELINE_H

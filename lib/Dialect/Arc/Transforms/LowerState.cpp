@@ -207,7 +207,8 @@ LogicalResult ModuleLowering::run() {
   auto modelOp = ModelOp::create(
       builder, moduleOp.getLoc(), moduleOp.getModuleNameAttr(),
       /*sym_visibility=*/{}, TypeAttr::get(moduleOp.getModuleType()),
-      IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{}, ArrayAttr{});
+      IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{}, ArrayAttr{},
+      TypeAttr{}, ArrayAttr{});
   auto &modelBlock = modelOp.getBody().emplaceBlock();
   arcContext = modelBlock.addArgument(ContextType::get(builder.getContext()),
                                       modelOp.getLoc());

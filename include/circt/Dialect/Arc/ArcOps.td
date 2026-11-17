@@ -468,18 +468,18 @@ def RootOutputOp : ArcOp<"root_output", [
 // Storage Access
 //===----------------------------------------------------------------------===//
 
-def AllocatableType : AnyTypeOf<[StateRefType]>;
-
-def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
-  let summary = "Access an allocated state or memory";
+def ContextStateOp : ArcOp<"context.state", [Pure]> {
+  let summary = "Access the state of a model instance";
   let description = [{
-    Return a handle to the state or memory located at the given byte offset
-    into the model state of the instance identified by the context.
+    Return a reference to the model state of the instance identified by the
+    context. The model state is a struct with one field per state of the model.
+    It follows the context in memory at a fixed offset.
   }];
-  let arguments = (ins ContextType:$arcContext, I32Attr:$offset);
-  let results = (outs AllocatableType:$result);
+  let arguments = (ins ContextType:$arcContext);
+  let results = (outs StateRefOf<CPred<"::llvm::isa<::circt::hw::StructType>($_self)">,
+                                 "a struct">:$state);
   let assemblyFormat = [{
-    $arcContext `[` $offset `]` attr-dict `:` qualified(type($result))
+    $arcContext attr-dict `:` qualified(type($state))
   }];
 }
 
@@ -1093,7 +1093,9 @@ def ModelOp : ArcOp<"model", [
     OptionalAttr<UI32Attr>:$storageBytes,
     OptionalAttr<FlatSymbolRefAttr>:$initialFn,
     OptionalAttr<FlatSymbolRefAttr>:$finalFn,
-    OptionalAttr<TraceTapArrayAttr>:$traceTaps);
+    OptionalAttr<TraceTapArrayAttr>:$traceTaps,
+    OptionalAttr<TypeAttr>:$stateType,
+    OptionalAttr<TypedArrayAttrBase<StateInfoAttr, "state metadata">>:$stateInfo);
   let regions = (region SizedRegion<1>:$body);
 
   let assemblyFormat = [{

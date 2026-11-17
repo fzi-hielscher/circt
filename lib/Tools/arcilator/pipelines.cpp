@@ -147,6 +147,12 @@ void circt::populateArcStateAllocationPipeline(
 
 void circt::populateArcToLLVMPipeline(OpPassManager &pm,
                                       const ArcToLLVMOptions &options) {
+  populateArcLayoutLoweringPipeline(pm, options);
+  populateArcLLVMLoweringPipeline(pm);
+}
+
+void circt::populateArcLayoutLoweringPipeline(OpPassManager &pm,
+                                              const ArcToLLVMOptions &options) {
   if (!options.noGenerateDriver)
     pm.addPass(createGenerateDriver());
   {
@@ -165,6 +171,9 @@ void circt::populateArcToLLVMPipeline(OpPassManager &pm,
   }
   pm.addPass(createInferContext());
   pm.addPass(createLowerArcLayoutPass());
+}
+
+void circt::populateArcLLVMLoweringPipeline(OpPassManager &pm) {
   pm.addPass(createLowerArcToLLVMPass());
   pm.addPass(createReconcileUnrealizedCastsPass());
   pm.addPass(createCSEPass());

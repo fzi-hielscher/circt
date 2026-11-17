@@ -56,8 +56,10 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 
 // CHECK-LABEL: func.func @StorageAccess
 func.func @StorageAccess(%arg0: !arc.context) {
-  // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.ref<i9, state>
-  %0 = arc.context.state_offset %arg0[42] : !arc.ref<i9, state>
+  // CHECK-NEXT: [[STATE:%.+]] = arc.context.state %arg0 : !arc.ref<!hw.struct<a: i9, b: !hw.array<4xi19>>, state>
+  // CHECK-NEXT: arc.ref.field [[STATE]]["b"] : !arc.ref<!hw.struct<a: i9, b: !hw.array<4xi19>>, state>
+  %0 = arc.context.state %arg0 : !arc.ref<!hw.struct<a: i9, b: !hw.array<4xi19>>, state>
+  %1 = arc.ref.field %0["b"] : !arc.ref<!hw.struct<a: i9, b: !hw.array<4xi19>>, state>
   return
 }
 

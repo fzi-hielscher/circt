@@ -5,10 +5,19 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
+//
+// Collect all states allocated in a model into a single state struct. Every
+// allocation becomes a field of the struct, and every use of an allocation is
+// replaced with a reference to the corresponding field of the model state. The
+// pass does not know about the memory layout of the struct. Instead, it
+// attaches symbolic metadata about the states to the model, which the layout
+// lowering later resolves to concrete offsets.
+//
+//===----------------------------------------------------------------------===//
 
-#include "circt/Dialect/Arc/ArcDataLayout.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
+#include "circt/Dialect/HW/HWTypes.h"
 #include "mlir/IR/ImplicitLocOpBuilder.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/Support/Debug.h"
@@ -31,36 +40,54 @@ using namespace arc;
 //===----------------------------------------------------------------------===//
 
 namespace {
-
 struct AllocateStatePass
     : public arc::impl::AllocateStateBase<AllocateStatePass> {
-
   using AllocateStateBase::AllocateStateBase;
 
   void runOnOperation() override;
-  LogicalResult allocate(ModelOp modelOp, ArcDataLayout &dataLayout);
-  void tapNamedState(AllocStateOp allocOp, IntegerAttr offset);
+  std::optional<uint64_t> tapNamedState(AllocStateOp allocOp, ArrayAttr names);
 
   SmallVector<Attribute> traceTaps;
 };
 } // namespace
 
+/// Return the names under which the state allocated by `op` is visible.
+static ArrayAttr getStateNames(Operation *op) {
+  SmallVector<Attribute> names;
+  if (auto nameAttr = op->getAttrOfType<StringAttr>("name"))
+    if (!nameAttr.empty())
+      names.push_back(nameAttr);
+  if (auto namesAttr = op->getAttrOfType<ArrayAttr>("names"))
+    for (auto attr : namesAttr)
+      if (auto nameAttr = dyn_cast<StringAttr>(attr))
+        if (!nameAttr.empty())
+          names.push_back(nameAttr);
+  return ArrayAttr::get(op->getContext(), names);
+}
+
+/// Return the kind of the state allocated by `op` as reported in the model's
+/// metadata.
+static StateKind getStateKind(Operation *op) {
+  if (isa<RootInputOp>(op))
+    return StateKind::Input;
+  if (isa<RootOutputOp>(op))
+    return StateKind::Output;
+  if (op->hasAttr("memory"))
+    return StateKind::Memory;
+  if (cast<AllocStateOp>(op).getTap())
+    return StateKind::Wire;
+  return StateKind::Register;
+}
+
 void AllocateStatePass::runOnOperation() {
   traceTaps.clear();
   ModelOp modelOp = getOperation();
+  auto *context = &getContext();
   LLVM_DEBUG(llvm::dbgs() << "Allocating state in `" << modelOp.getName()
                           << "`\n");
-  ArcDataLayout dataLayout(modelOp);
-  if (failed(allocate(modelOp, dataLayout)))
-    return signalPassFailure();
-  if (!traceTaps.empty())
-    modelOp.setTraceTapsAttr(ArrayAttr::get(modelOp.getContext(), traceTaps));
-}
 
-LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
-                                          ArcDataLayout &dataLayout) {
   // All allocations must be located in the model's body block. They are
-  // scoped to the model and placed into the model's storage.
+  // scoped to the model and become fields of the model's state struct.
   Block *block = &modelOp.getBodyBlock();
   Value arcContext = block->getArgument(0);
   SmallVector<Operation *> ops;
@@ -75,104 +102,81 @@ LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
     return WalkResult::advance();
   });
   if (result.wasInterrupted())
-    return failure();
+    return signalPassFailure();
 
-  // Helper function to allocate storage with the given alignment. Offsets are
-  // relative to the beginning of the model state, which follows the
-  // instance's context.
-  unsigned currentByte = 0;
-  auto allocBytes = [&](unsigned numBytes, unsigned alignment) {
-    currentByte = llvm::alignTo(currentByte, alignment);
-    unsigned offset = currentByte;
-    currentByte += numBytes;
-    return offset;
-  };
+  // Create one field in the state struct per allocation, and collect the
+  // metadata of each state.
+  SmallVector<hw::StructType::FieldInfo> fields;
+  SmallVector<Attribute> stateInfos;
+  for (auto [index, op] : llvm::enumerate(ops)) {
+    auto refType = cast<RefType>(op->getResult(0).getType());
+    fields.push_back(
+        {StringAttr::get(context, "s" + Twine(index)), refType.getType()});
 
-  // Helper function to check that the storage can provide the required
-  // alignment.
-  auto checkAlignment = [&](Operation *op,
-                            uint64_t alignment) -> LogicalResult {
-    if (alignment <= ArcDataLayout::kMaxAlignment)
-      return success();
-    return op->emitOpError("requires an alignment of ")
-           << alignment << " bytes, but state storage only guarantees "
-           << ArcDataLayout::kMaxAlignment;
-  };
-
-  // Allocate storage for the operations.
-  OpBuilder builder(modelOp);
-  SmallVector<std::pair<Value, IntegerAttr>> gettersToCreate;
-  for (auto *op : ops) {
-    auto result = op->getResult(0);
-    auto valueType = cast<RefType>(result.getType()).getType();
-    auto layout = dataLayout.getStateLayout(valueType);
-    if (!layout)
-      return op->emitOpError("cannot determine the memory layout of ")
-             << valueType;
-    if (failed(checkAlignment(op, layout->alignment)))
-      return failure();
-    auto offset =
-        builder.getI32IntegerAttr(allocBytes(layout->size, layout->alignment));
-    op->setAttr("offset", offset);
-    gettersToCreate.emplace_back(result, offset);
+    auto names = getStateNames(op);
+    std::optional<uint64_t> tap;
     if (insertTraceTaps)
       if (auto allocStateOp = dyn_cast<AllocStateOp>(op))
-        tapNamedState(allocStateOp, offset);
+        tap = tapNamedState(allocStateOp, names);
+    if (names.empty())
+      continue;
+    stateInfos.push_back(
+        StateInfoAttr::get(context, index, getStateKind(op), names, tap,
+                           /*offset=*/std::nullopt, /*numBits=*/std::nullopt,
+                           /*stride=*/std::nullopt));
   }
+  auto structType = hw::StructType::get(context, fields);
+  auto stateRefType = RefType::get(structType, RefKind::State);
 
-  // Replace every use of the allocated state with a local accessor.
-  for (auto [result, offset] : gettersToCreate) {
-    for (auto &use : llvm::make_early_inc_range(result.getUses())) {
-      ImplicitLocOpBuilder builder(result.getLoc(), use.getOwner());
-      use.set(ContextStateOffsetOp::create(builder, result.getType(),
-                                           arcContext, offset));
+  // Replace every use of an allocation with a reference to the corresponding
+  // field of the model state. Create the accessors right in front of each
+  // user, such that clock trees can later be extracted into separate functions
+  // without referring to values outside of them.
+  for (auto [index, op] : llvm::enumerate(ops)) {
+    auto fieldName = fields[index].name;
+    for (auto &use : llvm::make_early_inc_range(op->getResult(0).getUses())) {
+      ImplicitLocOpBuilder builder(op->getLoc(), use.getOwner());
+      auto state = ContextStateOp::create(builder, stateRefType, arcContext);
+      use.set(RefFieldOp::create(builder, state, fieldName));
     }
+    op->erase();
   }
 
-  modelOp.setStorageBytes(currentByte);
-  return success();
+  modelOp.setStateTypeAttr(TypeAttr::get(structType));
+  modelOp.setStateInfoAttr(ArrayAttr::get(context, stateInfos));
+  if (!traceTaps.empty())
+    modelOp.setTraceTapsAttr(ArrayAttr::get(context, traceTaps));
 }
 
 /// Create a TraceTap attribute for the given `allocOp` if it carries one or
-/// more names. Annotates all stores to the allocated state to
-/// preserve the association between the write operations and the signal.
-void AllocateStatePass::tapNamedState(AllocStateOp allocOp,
-                                      IntegerAttr offset) {
+/// more names. Annotates all stores to the allocated state to preserve the
+/// association between the write operations and the signal. Returns the index
+/// of the created trace tap. The tap's offset is resolved by the layout
+/// lowering.
+std::optional<uint64_t> AllocateStatePass::tapNamedState(AllocStateOp allocOp,
+                                                         ArrayAttr names) {
   // Memories are not traced.
-  if (allocOp->hasAttr("memory"))
-    return;
-  TraceTapAttr tapAttr;
-  auto valueType = allocOp.getType().getType();
-  auto typeAttr = TypeAttr::get(valueType);
-  // Check for "name" or "names" attribute
-  if (auto namesAttr = allocOp->getAttrOfType<ArrayAttr>("names")) {
-    if (!namesAttr.empty()) {
-      tapAttr = TraceTapAttr::get(allocOp.getContext(), typeAttr,
-                                  offset.getValue().getZExtValue(), namesAttr);
-    }
-  } else if (auto nameAttr = allocOp->getAttrOfType<StringAttr>("name")) {
-    auto arrayAttr = ArrayAttr::get(nameAttr.getContext(), {nameAttr});
-    tapAttr = TraceTapAttr::get(allocOp.getContext(), typeAttr,
-                                offset.getValue().getZExtValue(), arrayAttr);
-  }
-  if (!tapAttr)
-    return;
-  traceTaps.push_back(tapAttr);
-  // Annotate the StateWrite users with the current ModelOp and the newly
-  // created tap's index in the array.
+  if (allocOp->hasAttr("memory") || names.empty())
+    return {};
+  auto typeAttr = TypeAttr::get(allocOp.getType().getType());
+  traceTaps.push_back(
+      TraceTapAttr::get(allocOp.getContext(), typeAttr, 0, names));
+  uint64_t tapIndex = traceTaps.size() - 1;
+
+  // Annotate the stores with the current model and the newly created tap's
+  // index in the array.
   auto indexAttr = IntegerAttr::get(
       IntegerType::get(allocOp.getContext(), 64,
                        IntegerType::SignednessSemantics::Unsigned),
-      traceTaps.size() - 1);
+      tapIndex);
   auto modelSymAttr = FlatSymbolRefAttr::get(getOperation().getSymNameAttr());
-
   for (auto *user : allocOp.getResult().getUsers()) {
     auto writeUser = dyn_cast<RefStoreOp>(user);
     if (writeUser && writeUser.getRef() == allocOp.getResult()) {
-      // TODO: Can a store be shared across models?
       assert(!(writeUser.getTraceTapIndex() || writeUser.getTraceTapModel()));
       writeUser.setTraceTapIndexAttr(indexAttr);
       writeUser.setTraceTapModelAttr(modelSymAttr);
     }
   }
+  return tapIndex;
 }

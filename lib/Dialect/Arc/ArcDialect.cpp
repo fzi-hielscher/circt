@@ -10,6 +10,7 @@
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcTypes.h"
 #include "circt/Dialect/HW/HWOps.h"
+#include "mlir/IR/OpImplementation.h"
 #include "mlir/Transforms/InliningUtils.h"
 
 using namespace circt;
@@ -41,13 +42,34 @@ struct ArcInlinerInterface : public mlir::DialectInlinerInterface {
       from.replaceAllUsesWith(to);
   }
 };
+
+/// Print large reference types under an alias, such that the state struct of a
+/// model is printed only once at the top of the module instead of at every
+/// access to the model state.
+struct ArcOpAsmDialectInterface : public mlir::OpAsmDialectInterface {
+  using OpAsmDialectInterface::OpAsmDialectInterface;
+
+  /// The minimum number of struct fields for a reference to get an alias.
+  static constexpr unsigned kMinAliasedFields = 4;
+
+  AliasResult getAlias(Type type, raw_ostream &os) const override {
+    auto refType = dyn_cast<RefType>(type);
+    if (!refType)
+      return AliasResult::NoAlias;
+    auto structType = dyn_cast<hw::StructType>(refType.getType());
+    if (!structType || structType.getElements().size() < kMinAliasedFields)
+      return AliasResult::NoAlias;
+    os << (refType.isState() ? "arc_state" : "arc_struct_ref");
+    return AliasResult::OverridableAlias;
+  }
+};
 } // end anonymous namespace
 
 void ArcDialect::initialize() {
   registerTypes();
   registerAttributes();
   // Register interface implementations.
-  addInterfaces<ArcInlinerInterface>();
+  addInterfaces<ArcInlinerInterface, ArcOpAsmDialectInterface>();
 }
 
 /// Registered hook to materialize a single constant operation from a given

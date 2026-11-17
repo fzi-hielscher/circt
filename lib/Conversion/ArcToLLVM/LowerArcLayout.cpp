@@ -423,6 +423,87 @@ struct RefToLLVMArrayOpLowering
 } // namespace
 
 //===----------------------------------------------------------------------===//
+// Model Metadata Resolution
+//===----------------------------------------------------------------------===//
+
+/// Resolve the layout of a model's state struct. Fills in the offsets and sizes
+/// of the model's states, the total number of state bytes, and the offsets of
+/// the model's trace taps. Also updates the runtime metadata of the model if it
+/// has already been created.
+static LogicalResult
+resolveModelLayout(ModelOp modelOp, ArcDataLayout &dataLayout,
+                   ArrayRef<RuntimeModelOp> runtimeModels) {
+  auto stateTypeAttr = modelOp.getStateTypeAttr();
+  if (!stateTypeAttr)
+    return success();
+  auto structType = cast<hw::StructType>(stateTypeAttr.getValue());
+  auto layout = dataLayout.getTypeLayout(structType);
+  if (!layout)
+    return modelOp.emitOpError("cannot determine the memory layout of the "
+                               "model state ")
+           << structType;
+  if (layout->alignment > ArcDataLayout::kMaxAlignment)
+    return modelOp.emitOpError("model state requires an alignment of ")
+           << layout->alignment << " bytes, but only "
+           << ArcDataLayout::kMaxAlignment << " are guaranteed";
+
+  auto *context = modelOp.getContext();
+  SmallVector<Attribute> stateInfos;
+  DenseMap<uint64_t, uint64_t> tapOffsets;
+  if (auto infos = modelOp.getStateInfoAttr()) {
+    for (auto info : infos.getAsRange<StateInfoAttr>()) {
+      auto fieldType = structType.getElements()[info.getField()].type;
+      auto offset = *dataLayout.getFieldOffset(structType, info.getField());
+      std::optional<uint64_t> stride;
+      uint64_t numBits;
+      auto arrayType = dyn_cast<hw::ArrayType>(fieldType);
+      if (arrayType && arrayType.getNumElements() > 0 &&
+          isa<IntegerType>(arrayType.getElementType())) {
+        // Arrays of integers, such as memories, report the width of one
+        // element and the stride between elements, independent of their kind.
+        stride = *dataLayout.getArrayStride(arrayType);
+        numBits = cast<IntegerType>(arrayType.getElementType()).getWidth();
+      } else if (auto intType = dyn_cast<IntegerType>(fieldType)) {
+        numBits = intType.getWidth();
+      } else if (isa<seq::ClockType>(fieldType)) {
+        numBits = 1;
+      } else {
+        // Other types report the number of bits they occupy in memory.
+        numBits = *dataLayout.getTypeSize(fieldType) * 8;
+      }
+      if (auto tap = info.getTap())
+        tapOffsets[*tap] = offset;
+      stateInfos.push_back(StateInfoAttr::get(
+          context, info.getField(), info.getKind(), info.getNames(),
+          info.getTap(), offset, numBits, stride));
+    }
+  }
+  modelOp.setStateInfoAttr(ArrayAttr::get(context, stateInfos));
+  modelOp.setStorageBytes(layout->size);
+
+  // Resolve the offsets of the trace taps.
+  auto resolveTaps = [&](ArrayAttr taps) -> ArrayAttr {
+    if (!taps)
+      return {};
+    SmallVector<Attribute> resolved;
+    for (auto [index, tap] : llvm::enumerate(taps.getAsRange<TraceTapAttr>()))
+      resolved.push_back(TraceTapAttr::get(
+          context, tap.getSigType(), tapOffsets.lookup(index), tap.getNames()));
+    return ArrayAttr::get(context, resolved);
+  };
+  if (auto taps = modelOp.getTraceTapsAttr())
+    modelOp.setTraceTapsAttr(resolveTaps(taps));
+  for (auto runtimeModel : runtimeModels) {
+    if (runtimeModel.getModelName() != modelOp.getName())
+      continue;
+    runtimeModel.setNumStateBytes(layout->size);
+    if (auto taps = runtimeModel.getTraceTapsAttr())
+      runtimeModel.setTraceTapsAttr(resolveTaps(taps));
+  }
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
 // Pass Implementation
 //===----------------------------------------------------------------------===//
 
@@ -435,6 +516,13 @@ struct LowerArcLayoutPass
 
 void LowerArcLayoutPass::runOnOperation() {
   ArcDataLayout dataLayout(getOperation());
+
+  // Resolve the layout of the model states.
+  SmallVector<RuntimeModelOp> runtimeModels(
+      getOperation().getOps<RuntimeModelOp>());
+  for (auto modelOp : getOperation().getOps<ModelOp>())
+    if (failed(resolveModelLayout(modelOp, dataLayout, runtimeModels)))
+      return signalPassFailure();
 
   // Add `dereferenceable(<N>)` attributes to all function arguments that take
   // references.

@@ -490,21 +490,11 @@ static LogicalResult processBuffer(
   if (failed(pmArc.run(module.get())))
     return failure();
 
-  // Output state info as JSON if requested.
-  if (!stateFile.empty() && !untilReached(UntilStateLowering)) {
-    std::error_code ec;
-    llvm::ToolOutputFile outputFile(stateFile, ec,
-                                    llvm::sys::fs::OpenFlags::OF_None);
-    if (ec) {
-      llvm::errs() << "unable to open state file: " << ec.message() << '\n';
-      return failure();
-    }
-    if (failed(collectAndExportModelInfo(module.get(), outputFile.os()))) {
-      llvm::errs() << "failed to collect model info\n";
-      return failure();
-    }
-
-    outputFile.keep();
+  // The state info is exported once the layout of the model states has been
+  // resolved as part of the LLVM lowering.
+  if (!stateFile.empty() && untilReached(UntilLLVMLowering)) {
+    llvm::errs() << "state file requires the LLVM lowering to run\n";
+    return failure();
   }
 
   // Lower Arc model to LLVM IR.
@@ -544,7 +534,34 @@ static LogicalResult processBuffer(
       opts.traceFileName = "";
     }
     opts.extraRuntimeArgs = runtimeArgs;
-    populateArcToLLVMPipeline(pmLlvm, opts);
+
+    // Lower the memory layout, which resolves the layout of the model states.
+    PassManager pmLayout(&context);
+    pmLayout.enableVerifier(verifyPasses);
+    pmLayout.enableTiming(ts);
+    if (failed(applyPassManagerCLOptions(pmLayout)))
+      return failure();
+    populateArcLayoutLoweringPipeline(pmLayout, opts);
+    if (failed(pmLayout.run(module.get())))
+      return failure();
+
+    // Output state info as JSON if requested.
+    if (!stateFile.empty()) {
+      std::error_code ec;
+      llvm::ToolOutputFile outputFile(stateFile, ec,
+                                      llvm::sys::fs::OpenFlags::OF_None);
+      if (ec) {
+        llvm::errs() << "unable to open state file: " << ec.message() << '\n';
+        return failure();
+      }
+      if (failed(collectAndExportModelInfo(module.get(), outputFile.os()))) {
+        llvm::errs() << "failed to collect model info\n";
+        return failure();
+      }
+      outputFile.keep();
+    }
+
+    populateArcLLVMLoweringPipeline(pmLlvm);
   }
 
   if (printDebugInfo && outputFormat == OutputLLVM)

@@ -113,10 +113,12 @@ func.func @test_array_create(%a: i32, %b: i32) -> !hw.array<2xi32> {
 // States keep their array type.
 // CHECK-LABEL: func.func @test_storage_get
 // CHECK-SAME: -> !arc.ref<!hw.array<2xi32>, state>
-// CHECK-NEXT: %0 = arc.context.state_offset %arg0[0] : !arc.ref<!hw.array<2xi32>, state>
-// CHECK-NEXT: return %0 : !arc.ref<!hw.array<2xi32>, state>
+// CHECK-NEXT: %[[STATE:.*]] = arc.context.state %arg0 : !arc.ref<!hw.struct<s: !hw.array<2xi32>>, state>
+// CHECK-NEXT: %[[FIELD:.*]] = arc.ref.field %[[STATE]]["s"] : !arc.ref<!hw.struct<s: !hw.array<2xi32>>, state>
+// CHECK-NEXT: return %[[FIELD]] : !arc.ref<!hw.array<2xi32>, state>
 func.func @test_storage_get(%a: !arc.context) -> !arc.ref<!hw.array<2xi32>, state> {
-  %0 = arc.context.state_offset %a[0] : !arc.ref<!hw.array<2xi32>, state>
+  %state0 = arc.context.state %a : !arc.ref<!hw.struct<s: !hw.array<2xi32>>, state>
+  %0 = arc.ref.field %state0["s"] : !arc.ref<!hw.struct<s: !hw.array<2xi32>>, state>
   return %0 : !arc.ref<!hw.array<2xi32>, state>
 }
 

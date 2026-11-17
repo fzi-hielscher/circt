@@ -22,87 +22,57 @@ using namespace arc;
 
 LogicalResult circt::arc::collectStates(ModelOp modelOp,
                                         SmallVector<StateInfo> &states,
-                                        ArcDataLayout &dataLayout) {
-  for (auto &opRef : modelOp.getBodyBlock()) {
-    Operation *op = &opRef;
-    if (!isa<AllocStateOp, RootInputOp, RootOutputOp>(op))
-      continue;
+                                        bool requireLayout) {
+  auto stateInfos = modelOp.getStateInfoAttr();
+  auto stateType = modelOp.getStateTypeAttr();
+  if (!stateInfos || !stateType) {
+    if (!requireLayout)
+      return success();
+    return modelOp.emitOpError(
+        "missing state metadata; run state allocation first");
+  }
+  auto structType = cast<hw::StructType>(stateType.getValue());
 
-    SmallVector<StringAttr> names;
-
-    auto opName = op->getAttrOfType<StringAttr>("name");
-    if (opName && !opName.getValue().empty())
-      names.push_back(opName);
-
-    if (auto nameAttrs = op->getAttrOfType<ArrayAttr>("names"))
-      for (auto attr : nameAttrs)
-        if (auto nameAttr = dyn_cast<StringAttr>(attr))
-          if (!nameAttr.empty())
-            names.push_back(nameAttr);
-
-    if (names.empty())
-      continue;
-
-    auto opOffset = op->getAttrOfType<IntegerAttr>("offset");
-    if (!opOffset)
-      return op->emitOpError(
-          "without allocated offset; run state allocation first");
+  for (auto attr : stateInfos.getAsRange<StateInfoAttr>()) {
+    // Skip states whose layout has not been resolved yet.
+    if (!attr.getOffset() || !attr.getNumBits()) {
+      if (!requireLayout)
+        continue;
+      return modelOp.emitOpError(
+          "state layout has not been resolved; run the layout lowering first");
+    }
 
     StateInfo stateInfo;
-
-    // Memories are allocated as arrays of their words.
-    if (op->hasAttr("memory")) {
-      auto arrayType = cast<hw::ArrayType>(
-          cast<RefType>(op->getResult(0).getType()).getType());
-      auto stride = dataLayout.getArrayStride(arrayType);
-      if (!stride)
-        return op->emitOpError("cannot determine the memory layout of ")
-               << arrayType;
-      stateInfo.type = StateInfo::Memory;
-      stateInfo.offset = opOffset.getValue().getZExtValue();
-      stateInfo.numBits =
-          cast<IntegerType>(arrayType.getElementType()).getWidth();
-      stateInfo.memoryStride = *stride;
-      stateInfo.memoryDepth = arrayType.getNumElements();
-      for (auto name : names) {
-        stateInfo.name = name.getValue();
-        states.push_back(stateInfo);
-      }
-      continue;
-    }
-
-    if (isa<AllocStateOp, RootInputOp, RootOutputOp>(op)) {
-      auto result = op->getResult(0);
+    switch (attr.getKind()) {
+    case StateKind::Input:
+      stateInfo.type = StateInfo::Input;
+      break;
+    case StateKind::Output:
+      stateInfo.type = StateInfo::Output;
+      break;
+    case StateKind::Register:
       stateInfo.type = StateInfo::Register;
-      if (isa<RootInputOp>(op))
-        stateInfo.type = StateInfo::Input;
-      else if (isa<RootOutputOp>(op))
-        stateInfo.type = StateInfo::Output;
-      else if (auto alloc = dyn_cast<AllocStateOp>(op)) {
-        if (alloc.getTap())
-          stateInfo.type = StateInfo::Wire;
-      }
-      stateInfo.offset = opOffset.getValue().getZExtValue();
-      // Integers report their bit width. Other types report the number of bits
-      // they occupy in memory.
-      auto valueType = cast<RefType>(result.getType()).getType();
-      if (auto intType = dyn_cast<IntegerType>(valueType)) {
-        stateInfo.numBits = intType.getWidth();
-      } else {
-        auto size = dataLayout.getTypeSize(valueType);
-        if (!size)
-          return op->emitOpError("cannot determine the memory layout of ")
-                 << valueType;
-        stateInfo.numBits = *size * 8;
-      }
-      for (auto name : names) {
-        stateInfo.name = name.getValue();
-        states.push_back(stateInfo);
-      }
-      continue;
+      break;
+    case StateKind::Wire:
+      stateInfo.type = StateInfo::Wire;
+      break;
+    case StateKind::Memory:
+      stateInfo.type = StateInfo::Memory;
+      break;
+    }
+    stateInfo.offset = *attr.getOffset();
+    stateInfo.numBits = *attr.getNumBits();
+    if (auto stride = attr.getStride()) {
+      auto arrayType =
+          cast<hw::ArrayType>(structType.getElements()[attr.getField()].type);
+      stateInfo.stride = *stride;
+      stateInfo.depth = arrayType.getNumElements();
+    }
+    for (auto name : attr.getNames().getAsRange<StringAttr>()) {
+      stateInfo.name = name.getValue();
+      states.push_back(stateInfo);
     }
   }
-
   return success();
 }
 
@@ -111,11 +81,10 @@ LogicalResult circt::arc::collectModels(mlir::ModuleOp module,
 
   for (auto modelOp : module.getOps<ModelOp>()) {
     if (!modelOp.getStorageBytes().has_value())
-      return modelOp->emitOpError(
-          "missing `storageBytes` attribute; run state allocation first");
+      return modelOp->emitOpError("missing `storageBytes` attribute; run the "
+                                  "layout lowering first");
     SmallVector<StateInfo> states;
-    ArcDataLayout dataLayout(modelOp);
-    if (failed(collectStates(modelOp, states, dataLayout)))
+    if (failed(collectStates(modelOp, states, /*requireLayout=*/true)))
       return failure();
     llvm::stable_sort(states,
                       [](auto &a, auto &b) { return a.offset < b.offset; });
@@ -164,9 +133,9 @@ void circt::arc::serializeModelInfoToJson(llvm::raw_ostream &outputStream,
                 return "";
               };
               json.attribute("type", typeStr(state.type));
-              if (state.type == StateInfo::Memory) {
-                json.attribute("stride", state.memoryStride);
-                json.attribute("depth", state.memoryDepth);
+              if (state.depth != 0) {
+                json.attribute("stride", state.stride);
+                json.attribute("depth", state.depth);
               }
             });
           }
@@ -181,20 +150,21 @@ circt::arc::ModelInfoAnalysis::ModelInfoAnalysis(Operation *container) {
   assert(container->getRegion(0).getBlocks().size() == 1 &&
          "Expected single body block");
 
+  // The layout of the model state may not be resolved yet. In that case, only
+  // the states with known layout are reported and the number of state bytes is
+  // zero.
   for (auto modelOp :
        container->getRegion(0).getBlocks().front().getOps<ModelOp>()) {
     SmallVector<StateInfo> states;
-    ArcDataLayout dataLayout(modelOp);
-    if (failed(collectStates(modelOp, states, dataLayout))) {
+    if (failed(collectStates(modelOp, states, /*requireLayout=*/false))) {
       assert(false && "Failed to collect model states");
       continue;
     }
     llvm::stable_sort(states,
                       [](auto &a, auto &b) { return a.offset < b.offset; });
-    assert(modelOp.getStorageBytes().has_value() &&
-           "Expected size of storage to be known");
     infoMap.try_emplace(modelOp, std::string(modelOp.getName()),
-                        *modelOp.getStorageBytes(), std::move(states),
-                        modelOp.getInitialFnAttr(), modelOp.getFinalFnAttr());
+                        modelOp.getStorageBytes().value_or(0),
+                        std::move(states), modelOp.getInitialFnAttr(),
+                        modelOp.getFinalFnAttr());
   }
 }

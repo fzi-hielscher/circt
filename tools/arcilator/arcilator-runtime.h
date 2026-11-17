@@ -12,7 +12,7 @@ struct Signal {
   unsigned offset;
   unsigned numBits;
   enum Type { Input, Output, Register, Memory, Wire } type;
-  // for memories:
+  // for arrays of integers, such as memories (depth is zero otherwise):
   unsigned stride;
   unsigned depth;
 };
@@ -51,7 +51,7 @@ public:
     os << "$scope module " << ModelLayout::name << " $end\n";
 
     auto writeSignal = [&](const Signal &state) {
-      if (state.type != Signal::Memory) {
+      if (state.depth == 0) {
         auto &signal =
             allocSignal(state, state.offset, (state.numBits + 7) / 8);
         if (state.type == Signal::Register) {
@@ -68,8 +68,10 @@ public:
         for (unsigned i = 0; i < state.depth; ++i) {
           auto &signal = allocSignal(state, state.offset + i * state.stride,
                                      (state.numBits + 7) / 8);
-          os << "$var reg " << state.numBits << " " << signal.abbrev << " "
-             << state.name << "[" << i << "]";
+          bool isReg =
+              state.type == Signal::Register || state.type == Signal::Memory;
+          os << (isReg ? "$var reg " : "$var wire ") << state.numBits << " "
+             << signal.abbrev << " " << state.name << "[" << i << "]";
           if (state.numBits > 1)
             os << " [" << (state.numBits - 1) << ":0]";
           os << " $end\n";

@@ -145,6 +145,16 @@ def StateRefType : Type<
   ]>,
   "reference into the model state", "::circt::arc::RefType">;
 
+// A reference into the model state to a value whose type satisfies `pred`.
+class StateRefOf<Pred pred, string summary> : Type<
+  And<[
+    CPred<"::llvm::isa<::circt::arc::RefType>($_self)">,
+    CPred<"::llvm::cast<::circt::arc::RefType>($_self).isState()">,
+    SubstLeaves<"$_self",
+                "::llvm::cast<::circt::arc::RefType>($_self).getType()", pred>
+  ]>,
+  "reference into the model state to " # summary, "::circt::arc::RefType">;
+
 def ArrayRefType : RefOf<CPred<"::llvm::isa<::circt::hw::ArrayType>($_self)">,
                          "an array">;
 

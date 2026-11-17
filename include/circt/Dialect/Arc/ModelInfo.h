@@ -13,7 +13,6 @@
 #ifndef CIRCT_DIALECT_ARC_MODELINFO_H
 #define CIRCT_DIALECT_ARC_MODELINFO_H
 
-#include "circt/Dialect/Arc/ArcDataLayout.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "llvm/ADT/SmallVector.h"
@@ -29,8 +28,11 @@ struct StateInfo {
   std::string name;
   unsigned offset;
   unsigned numBits;
-  unsigned memoryStride = 0; // byte separation between memory words
-  unsigned memoryDepth = 0;  // number of words in a memory
+  /// For arrays of integers, the byte separation between elements and the
+  /// number of elements. `numBits` is then the width of one element. Zero for
+  /// all other states.
+  unsigned stride = 0;
+  unsigned depth = 0;
 };
 
 /// Gathers information about a given Arc model.
@@ -55,11 +57,13 @@ struct ModelInfoAnalysis {
   llvm::MapVector<ModelOp, ModelInfo> infoMap;
 };
 
-/// Collects information about the states allocated in the provided Arc model
-/// and adds it to `states`.
+/// Collects information about the states of the provided Arc model and adds it
+/// to `states`. If `requireLayout` is set, fails if the layout of the model
+/// state has not been resolved yet. Otherwise only states with a resolved
+/// layout are reported.
 mlir::LogicalResult collectStates(ModelOp modelOp,
                                   llvm::SmallVector<StateInfo> &states,
-                                  ArcDataLayout &dataLayout);
+                                  bool requireLayout);
 
 /// Collects information about all Arc models in the provided `module`,
 /// and adds it to `models`.
