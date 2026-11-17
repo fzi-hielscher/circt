@@ -60,19 +60,23 @@ void MergeIfsPass::runOnBlock(Block &rootBlock) {
   } while (anyChanges);
 }
 
-/// Return the state/memory value being written by an op.
+/// Return the state/memory value being written by an op. Writes through views
+/// of a reference are attributed to the root reference.
 static Value getPointerWrittenByOp(Operation *op) {
-  if (auto write = dyn_cast<StateWriteOp>(op))
-    return write.getState();
+  if (auto write = dyn_cast<RefStoreOp>(op))
+    return getRefRoot(write.getRef());
+  if (auto copy = dyn_cast<RefCopyOp>(op))
+    return getRefRoot(copy.getDest());
   if (auto write = dyn_cast<MemoryWriteOp>(op))
     return write.getMemory();
   return {};
 }
 
-/// Return the state/memory value being read by an op.
+/// Return the state/memory value being read by an op. Reads through views of
+/// a reference are attributed to the root reference.
 static Value getPointerReadByOp(Operation *op) {
-  if (auto read = dyn_cast<StateReadOp>(op))
-    return read.getState();
+  if (auto read = dyn_cast<RefLoadOp>(op))
+    return getRefRoot(read.getRef());
   if (auto read = dyn_cast<MemoryReadOp>(op))
     return read.getMemory();
   return {};
@@ -144,7 +148,7 @@ void MergeIfsPass::sinkOps(Block &rootBlock) {
       if (auto ptr = getPointerWrittenByOp(subOp)) {
         nextWrite[ptr] = &op;
         opContainsWrites = true;
-      } else if (!isa<StateReadOp, MemoryReadOp>(subOp) &&
+      } else if (!isa<RefLoadOp, MemoryReadOp>(subOp) &&
                  hasSideEffects(subOp)) {
         nextSideEffect = &op;
       }

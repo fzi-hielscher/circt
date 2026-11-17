@@ -32,4 +32,11 @@ class HWModuleOp;
 #define GET_OP_CLASSES
 #include "circt/Dialect/Arc/Arc.h.inc"
 
+namespace circt::arc {
+/// Return the reference that `ref` is derived from by stripping array element,
+/// array slice, struct field, and kind cast views. References derived from
+/// different roots never alias, unless the roots themselves alias.
+mlir::Value getRefRoot(mlir::Value ref);
+} // namespace circt::arc
+
 #endif // CIRCT_DIALECT_ARC_ARCOPS_H

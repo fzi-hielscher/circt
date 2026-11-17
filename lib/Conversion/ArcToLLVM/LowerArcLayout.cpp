@@ -21,6 +21,7 @@
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcTypes.h"
 #include "circt/Dialect/HW/HWTypes.h"
+#include "circt/Dialect/Seq/SeqTypes.h"
 #include "mlir/Conversion/LLVMCommon/TypeConverter.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
@@ -315,17 +316,6 @@ struct RefAllocOpLowering : public ArcLayoutPattern<RefAllocOp> {
   }
 };
 
-struct RefFromStateOpLowering : public OpConversionPattern<RefFromStateOp> {
-  using OpConversionPattern::OpConversionPattern;
-
-  LogicalResult
-  matchAndRewrite(RefFromStateOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    rewriter.replaceOp(op, adaptor.getState());
-    return success();
-  }
-};
-
 struct RefArrayElementOpLowering : public ArcLayoutPattern<RefArrayElementOp> {
   using ArcLayoutPattern::ArcLayoutPattern;
 
@@ -539,7 +529,7 @@ void LowerArcLayoutPass::runOnOperation() {
     }
   }
 
-  // References, states, and memories become plain pointers. HW types map to
+  // References and memories become plain pointers. HW types map to
   // their LLVM counterparts, such that loaded aggregates can be assembled.
   // Every other type remains unchanged.
   DataLayout mlirDataLayout = DataLayout::closest(getOperation());
@@ -550,10 +540,10 @@ void LowerArcLayoutPass::runOnOperation() {
     return type;
   });
   populateHWToLLVMTypeConversions(converter, mlirDataLayout);
-  converter.addConversion([&](RefType type) {
-    return LLVM::LLVMPointerType::get(type.getContext());
+  converter.addConversion([&](seq::ClockType type) {
+    return IntegerType::get(type.getContext(), 1);
   });
-  converter.addConversion([&](StateType type) {
+  converter.addConversion([&](RefType type) {
     return LLVM::LLVMPointerType::get(type.getContext());
   });
   converter.addConversion([&](MemoryType type) {
@@ -571,10 +561,10 @@ void LowerArcLayoutPass::runOnOperation() {
 
   ConversionTarget target(getContext());
   target.markUnknownOpDynamicallyLegal([](Operation *) { return true; });
-  target.addIllegalOp<MemoryReadOp, MemoryWriteOp, RefAllocOp,
-                      RefArrayElementOp, RefArraySliceOp, RefCopyOp, RefFieldOp,
-                      RefFromStateOp, RefGetGlobalOp, RefGlobalOp,
-                      RefKindCastOp, RefLoadOp, RefStoreOp>();
+  target
+      .addIllegalOp<MemoryReadOp, MemoryWriteOp, RefAllocOp, RefArrayElementOp,
+                    RefArraySliceOp, RefCopyOp, RefFieldOp, RefGetGlobalOp,
+                    RefGlobalOp, RefKindCastOp, RefLoadOp, RefStoreOp>();
   // Casts from array references to LLVM arrays load the array. These are
   // inserted by the InsertRuntime pass.
   target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([](Operation *op) {
@@ -584,8 +574,8 @@ void LowerArcLayoutPass::runOnOperation() {
   });
 
   RewritePatternSet patterns(&getContext());
-  patterns.add<RefFromStateOpLowering, RefGetGlobalOpLowering,
-               RefKindCastOpLowering>(converter, &getContext());
+  patterns.add<RefGetGlobalOpLowering, RefKindCastOpLowering>(converter,
+                                                              &getContext());
   // clang-format off
   patterns.add<
     MemoryReadOpLowering,

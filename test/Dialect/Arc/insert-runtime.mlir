@@ -11,27 +11,27 @@ arc.runtime.model @noTouchy "dontTouch" numStateBytes 4
 arc.model @counter io !hw.modty<input clk : i1, output o : i8> storageBytes 4 {
 ^bb0(%arg0: !arc.context):
     %c1_i8 = hw.constant 1 : i8
-    %in_clk = arc.root_input "clk" {offset = 0 : i32} : !arc.state<i1>
-    %0 = arc.alloc_state {offset = 1 : i32} : !arc.state<i8>
-    %1 = arc.alloc_state {offset = 2 : i32} : !arc.state<i1>
-    %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.state<i8>
-    %2 = arc.context.state_offset %arg0[0] : !arc.state<i1>
-    %3 = arc.state_read %2 : <i1>
-    %4 = arc.context.state_offset %arg0[2] : !arc.state<i1>
-    %5 = arc.state_read %4 : <i1>
-    arc.state_write %4 = %3 : <i1>
+    %in_clk = arc.root_input "clk" {offset = 0 : i32} : !arc.ref<i1, state>
+    %0 = arc.alloc_state {offset = 1 : i32} : !arc.ref<i8, state>
+    %1 = arc.alloc_state {offset = 2 : i32} : !arc.ref<i1, state>
+    %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.ref<i8, state>
+    %2 = arc.context.state_offset %arg0[0] : !arc.ref<i1, state>
+    %3 = arc.ref.load %2 : !arc.ref<i1, state>
+    %4 = arc.context.state_offset %arg0[2] : !arc.ref<i1, state>
+    %5 = arc.ref.load %4 : !arc.ref<i1, state>
+    arc.ref.store %3, %4 : !arc.ref<i1, state>
     %6 = comb.xor %5, %3 : i1
     %7 = comb.and %6, %3 : i1
     scf.if %7 {
-        %11 = arc.context.state_offset %arg0[1] : !arc.state<i8>
-        %12 = arc.state_read %11 : <i8>
+        %11 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+        %12 = arc.ref.load %11 : !arc.ref<i8, state>
         %13 = comb.add %12, %c1_i8 : i8
-        arc.state_write %11 = %13 : <i8>
+        arc.ref.store %13, %11 : !arc.ref<i8, state>
     }
-    %8 = arc.context.state_offset %arg0[1] : !arc.state<i8>
-    %9 = arc.state_read %8 : <i8>
-    %10 = arc.context.state_offset %arg0[3] : !arc.state<i8>
-    arc.state_write %10 = %9 : <i8>
+    %8 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+    %9 = arc.ref.load %8 : !arc.ref<i8, state>
+    %10 = arc.context.state_offset %arg0[3] : !arc.ref<i8, state>
+    arc.ref.store %9, %10 : !arc.ref<i8, state>
 }
 
 func.func @main() {
@@ -90,25 +90,25 @@ func.func @main() {
 arc.model @counter io !hw.modty<input clk : i1, output o : i8> storageBytes 4 {
 ^bb0(%arg0: !arc.context):
     %c1_i8 = hw.constant 1 : i8
-    %in_clk = arc.root_input "clk" {offset = 0 : i32} : !arc.state<i1>
-    %0 = arc.alloc_state {offset = 1 : i32} : !arc.state<i8>
-    %1 = arc.alloc_state {offset = 2 : i32} : !arc.state<i1>
-    %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.state<i8>
-    %2 = arc.context.state_offset %arg0[0] : !arc.state<i1>
-    %3 = arc.state_read %2 : <i1>
-    %4 = arc.context.state_offset %arg0[2] : !arc.state<i1>
-    %5 = arc.state_read %4 : <i1>
-    arc.state_write %4 = %3 : <i1>
+    %in_clk = arc.root_input "clk" {offset = 0 : i32} : !arc.ref<i1, state>
+    %0 = arc.alloc_state {offset = 1 : i32} : !arc.ref<i8, state>
+    %1 = arc.alloc_state {offset = 2 : i32} : !arc.ref<i1, state>
+    %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.ref<i8, state>
+    %2 = arc.context.state_offset %arg0[0] : !arc.ref<i1, state>
+    %3 = arc.ref.load %2 : !arc.ref<i1, state>
+    %4 = arc.context.state_offset %arg0[2] : !arc.ref<i1, state>
+    %5 = arc.ref.load %4 : !arc.ref<i1, state>
+    arc.ref.store %3, %4 : !arc.ref<i1, state>
     %6 = comb.xor %5, %3 : i1
     %7 = comb.and %6, %3 : i1
     scf.if %7 {
-        %11 = arc.context.state_offset %arg0[1] : !arc.state<i8>
-        %12 = arc.state_read %11 : <i8>
+        %11 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+        %12 = arc.ref.load %11 : !arc.ref<i8, state>
         %13 = comb.add %12, %c1_i8 : i8
-        arc.state_write %11 = %13 : <i8>
+        arc.ref.store %13, %11 : !arc.ref<i8, state>
     }
-    %8 = arc.context.state_offset %arg0[1] : !arc.state<i8>
-    %9 = arc.state_read %8 : <i8>
-    %10 = arc.context.state_offset %arg0[3] : !arc.state<i8>
-    arc.state_write %10 = %9 : <i8>
+    %8 = arc.context.state_offset %arg0[1] : !arc.ref<i8, state>
+    %9 = arc.ref.load %8 : !arc.ref<i8, state>
+    %10 = arc.context.state_offset %arg0[3] : !arc.ref<i8, state>
+    arc.ref.store %9, %10 : !arc.ref<i8, state>
 }

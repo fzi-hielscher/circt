@@ -8,13 +8,11 @@ arc.ref.global "private" @StructConst : !hw.struct<a: i1, b: !hw.array<2xi8>> = 
 arc.ref.global @IntConst : i42 = 9001 : i42
 
 // CHECK-LABEL: func.func @Refs
-func.func @Refs(%arg0: !arc.state<!hw.array<4xi32>>, %arg1: index, %arg2: i32) {
+func.func @Refs(%arg0: !arc.ref<!hw.array<4xi32>, state>, %arg1: index, %arg2: i32) {
   // CHECK: [[A:%.+]] = arc.ref.alloc : !arc.ref<!hw.array<4xi32>, local>
   %0 = arc.ref.alloc : !arc.ref<!hw.array<4xi32>, local>
-  // CHECK: [[S:%.+]] = arc.ref.from_state %arg0 : !arc.state<!hw.array<4xi32>>
-  %1 = arc.ref.from_state %arg0 : !arc.state<!hw.array<4xi32>>
-  // CHECK: arc.ref.copy [[A]], [[S]] : !arc.ref<!hw.array<4xi32>, local>, !arc.ref<!hw.array<4xi32>, state>
-  arc.ref.copy %0, %1 : !arc.ref<!hw.array<4xi32>, local>, !arc.ref<!hw.array<4xi32>, state>
+  // CHECK: arc.ref.copy [[A]], %arg0 : !arc.ref<!hw.array<4xi32>, local>, !arc.ref<!hw.array<4xi32>, state>
+  arc.ref.copy %0, %arg0 : !arc.ref<!hw.array<4xi32>, local>, !arc.ref<!hw.array<4xi32>, state>
   // CHECK: [[E:%.+]] = arc.ref.array_element [[A]][%arg1] : !arc.ref<!hw.array<4xi32>, local>
   %2 = arc.ref.array_element %0[%arg1] : !arc.ref<!hw.array<4xi32>, local>
   // CHECK: arc.ref.store %arg2, [[E]] : !arc.ref<i32, local>

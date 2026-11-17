@@ -383,32 +383,33 @@ struct OptimizeReturnOfAlloc : public OpRewritePattern<func::ReturnOp> {
   }
 };
 
-struct ConvertStateRead : public OpConversionPattern<StateReadOp> {
-  using OpConversionPattern<StateReadOp>::OpConversionPattern;
+/// Lowers a load of an entire array to a copy into a local buffer, such that
+/// later writes to the referenced memory are not observed through the loaded
+/// value.
+struct ConvertRefLoad : public OpConversionPattern<RefLoadOp> {
+  using OpConversionPattern<RefLoadOp>::OpConversionPattern;
 
   LogicalResult
-  matchAndRewrite(StateReadOp op, OpAdaptor adaptor,
+  matchAndRewrite(RefLoadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    // Copy the state into a local buffer, such that later writes to the state
-    // are not observed through the read value.
-    Value view =
-        RefFromStateOp::create(rewriter, op.getLoc(), adaptor.getState());
-    rewriter.replaceOp(op, cloneRef(view, rewriter, op.getLoc()));
+    if (!isa<RefType>(getTypeConverter()->convertType(op.getType())))
+      return failure();
+    rewriter.replaceOp(op, cloneRef(adaptor.getRef(), rewriter, op.getLoc()));
     return success();
   }
 };
 
-struct ConvertStateWrite : public OpConversionPattern<StateWriteOp> {
-  using OpConversionPattern<StateWriteOp>::OpConversionPattern;
+/// Lowers a store of an entire array to a copy from the array's buffer.
+struct ConvertRefStore : public OpConversionPattern<RefStoreOp> {
+  using OpConversionPattern<RefStoreOp>::OpConversionPattern;
 
   LogicalResult
-  matchAndRewrite(StateWriteOp op, OpAdaptor adaptor,
+  matchAndRewrite(RefStoreOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     if (!isa<RefType>(adaptor.getValue().getType()))
       return failure();
-    Value view =
-        RefFromStateOp::create(rewriter, op.getLoc(), adaptor.getState());
-    rewriter.replaceOpWithNewOp<RefCopyOp>(op, view, adaptor.getValue());
+    rewriter.replaceOpWithNewOp<RefCopyOp>(op, adaptor.getRef(),
+                                           adaptor.getValue());
     return success();
   }
 };
@@ -499,7 +500,6 @@ void LowerArraysPass::runOnOperation() {
     return RefType::get(type, RefKind::Local);
   });
 
-  target.addLegalOp<RefLoadOp, RefStoreOp>();
   // Arrays within structs or unions always use !hw.array.
   target.addLegalOp<StructCreateOp, StructInjectOp, StructExtractOp,
                     StructExplodeOp, UnionCreateOp, UnionExtractOp>();
@@ -519,11 +519,11 @@ void LowerArraysPass::runOnOperation() {
       [&](Operation *op) {
         return converter.isLegal(op->getResult(0).getType());
       });
-  // States keep their array type. Reads and writes of array states go through
-  // references.
-  target.addDynamicallyLegalOp<StateReadOp>(
-      [&](StateReadOp op) { return converter.isLegal(op.getType()); });
-  target.addDynamicallyLegalOp<StateWriteOp>([&](StateWriteOp op) {
+  // References keep their array type. Loads and stores of entire arrays become
+  // copies between buffers.
+  target.addDynamicallyLegalOp<RefLoadOp>(
+      [&](RefLoadOp op) { return converter.isLegal(op.getType()); });
+  target.addDynamicallyLegalOp<RefStoreOp>([&](RefStoreOp op) {
     return converter.isLegal(op.getValue().getType());
   });
 
@@ -531,9 +531,8 @@ void LowerArraysPass::runOnOperation() {
   DenseMap<ConvertAggregateConstant::GlobalKey, RefGlobalOp> globals;
   patterns.add<ConvertFunc, ConvertReturn, ConvertCall, ConvertArrayGet,
                ConvertArrayInject, ConvertArraySlice, ConvertArrayConcat,
-               ConvertArrayCreate, ConvertMux, ConvertStateRead,
-               ConvertStateWrite, ConvertUnrealizedConversionCast>(
-      converter, &getContext());
+               ConvertArrayCreate, ConvertMux, ConvertRefLoad, ConvertRefStore,
+               ConvertUnrealizedConversionCast>(converter, &getContext());
   patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
                                          globals);
 

@@ -195,8 +195,8 @@ func.func @ArrayOfArrayOf1(%arg0: !hw.array<2x!hw.array<1xi32>>) ->
 }
 
 // CHECK-LABEL: func.func @StateType
-// CHECK-SAME: !arc.state<i32>
-func.func @StateType(%arg0: !arc.state<!hw.array<1xi32>>) {
+// CHECK-SAME: !arc.ref<i32, state>
+func.func @StateType(%arg0: !arc.ref<!hw.array<1xi32>, state>) {
   return
 }
 
@@ -217,15 +217,15 @@ func.func @AggregateConstantStaysAggregate() -> !hw.array<2x!hw.array<1xi32>> {
 
 // A state of an i0 type holds no data. It is removed together with its reads and
 // writes, while states of other types are left untouched.
-// CHECK-LABEL: func.func @StateI0(%arg0: !arc.state<i32>)
-// CHECK-NEXT:    [[V:%.+]] = arc.state_read %arg0 : <i32>
-// CHECK-NEXT:    arc.state_write %arg0 = [[V]] : <i32>
+// CHECK-LABEL: func.func @StateI0(%arg0: !arc.ref<i32, state>)
+// CHECK-NEXT:    [[V:%.+]] = arc.ref.load %arg0 : !arc.ref<i32, state>
+// CHECK-NEXT:    arc.ref.store [[V]], %arg0 : !arc.ref<i32, state>
 // CHECK-NEXT:    return
 // CHECK-NEXT:  }
-func.func @StateI0(%a: !arc.state<i0>, %b: !arc.state<i32>) {
-  %0 = arc.state_read %a : <i0>
-  arc.state_write %a = %0 : <i0>
-  %1 = arc.state_read %b : <i32>
-  arc.state_write %b = %1 : <i32>
+func.func @StateI0(%a: !arc.ref<i0, state>, %b: !arc.ref<i32, state>) {
+  %0 = arc.ref.load %a : !arc.ref<i0, state>
+  arc.ref.store %0, %a : !arc.ref<i0, state>
+  %1 = arc.ref.load %b : !arc.ref<i32, state>
+  arc.ref.store %1, %b : !arc.ref<i32, state>
   return
 }

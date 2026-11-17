@@ -9,13 +9,13 @@ arc.model @Foo io !hw.modty<input a : i19, output b : i42> storageBytes 5724 {
   // CHECK-NEXT: "offset": 0
   // CHECK-NEXT: "numBits": 19
   // CHECK-NEXT: "type": "input"
-  arc.root_input "a" {offset = 0} : !arc.state<i19>
+  arc.root_input "a" {offset = 0} : !arc.ref<i19, state>
 
   // CHECK:      "name": "b"
   // CHECK-NEXT: "offset": 16
   // CHECK-NEXT: "numBits": 42
   // CHECK-NEXT: "type": "output"
-  arc.root_output "b" {offset = 16} : !arc.state<i42>
+  arc.root_output "b" {offset = 16} : !arc.ref<i42, state>
 }
 
 // CHECK-LABEL: "name": "Bar"
@@ -23,13 +23,13 @@ arc.model @Foo io !hw.modty<input a : i19, output b : i42> storageBytes 5724 {
 arc.model @Bar io !hw.modty<> storageBytes 9001  {
 ^bb0(%arg0: !arc.context):
   // CHECK-NOT: "offset": "420"
-  arc.alloc_state {offset = 420} : !arc.state<i11>
+  arc.alloc_state {offset = 420} : !arc.ref<i11, state>
 
   // CHECK:      "name": "x"
   // CHECK-NEXT: "offset": 24
   // CHECK-NEXT: "numBits": 63
   // CHECK-NEXT: "type": "register"
-  arc.alloc_state {name = "x", offset = 24} : !arc.state<i63>
+  arc.alloc_state {name = "x", offset = 24} : !arc.ref<i63, state>
 
   // CHECK:      "name": "y"
   // CHECK-NEXT: "offset": 48
@@ -43,7 +43,7 @@ arc.model @Bar io !hw.modty<> storageBytes 9001  {
   // CHECK-NEXT: "offset": 92
   // CHECK-NEXT: "numBits": 1337
   // CHECK-NEXT: "type": "wire"
-  arc.alloc_state tap {name = "z", offset = 92} : !arc.state<i1337>
+  arc.alloc_state tap {name = "z", offset = 92} : !arc.ref<i1337, state>
 }
 
 // CHECK-LABEL: "name": "Alpha"

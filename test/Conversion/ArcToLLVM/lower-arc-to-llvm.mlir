@@ -13,16 +13,16 @@
 // CHECK-SAME:  )> {
 func.func @Types(
   %arg0: !arc.context,
-  %arg1: !arc.state<i1>,
+  %arg1: !arc.ref<i1, state>,
   %arg2: !arc.memory<4 x i7, i2>,
   %arg3: !llhd.time
 ) -> (
   !arc.context,
-  !arc.state<i1>,
+  !arc.ref<i1, state>,
   !arc.memory<4 x i7, i2>,
   !llhd.time
 ) {
-  return %arg0, %arg1, %arg2, %arg3 : !arc.context, !arc.state<i1>, !arc.memory<4 x i7, i2>, !llhd.time
+  return %arg0, %arg1, %arg2, %arg3 : !arc.context, !arc.ref<i1, state>, !arc.memory<4 x i7, i2>, !llhd.time
   // CHECK: llvm.return
   // CHECK-SAME: !llvm.struct<(ptr, ptr, ptr, i64)>
 }
@@ -34,13 +34,13 @@ func.func @Types(
 // CHECK-SAME:    ptr
 // CHECK-SAME:    ptr
 // CHECK-SAME:  )> {
-func.func @StorageTypes(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
+func.func @StorageTypes(%arg0: !arc.context) -> (!arc.ref<i1, state>, !arc.memory<4 x i1, i2>) {
   // State offsets are relative to the model state, which follows the context.
-  %0 = arc.context.state_offset %arg0[42] : !arc.state<i1>
+  %0 = arc.context.state_offset %arg0[42] : !arc.ref<i1, state>
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[106]
   %1 = arc.context.state_offset %arg0[43] : !arc.memory<4 x i1, i2>
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[107]
-  return %0, %1 : !arc.state<i1>, !arc.memory<4 x i1, i2>
+  return %0, %1 : !arc.ref<i1, state>, !arc.memory<4 x i1, i2>
   // CHECK: llvm.return
 }
 // CHECK-NEXT: }
@@ -49,9 +49,9 @@ func.func @StorageTypes(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateAllocation(%arg0: !arc.context) {
   // Allocated states only carry metadata and are dropped.
-  arc.root_input "a" {offset = 0} : !arc.state<i1>
-  arc.root_output "b" {offset = 1} : !arc.state<i2>
-  arc.alloc_state {offset = 2} : !arc.state<i3>
+  arc.root_input "a" {offset = 0} : !arc.ref<i1, state>
+  arc.root_output "b" {offset = 1} : !arc.ref<i2, state>
+  arc.alloc_state {offset = 2} : !arc.ref<i3, state>
   arc.alloc_memory {offset = 3, stride = 1} : !arc.memory<4 x i1, i2>
   return
   // CHECK-NEXT: llvm.return
@@ -61,12 +61,12 @@ func.func @StateAllocation(%arg0: !arc.context) {
 // CHECK-LABEL: llvm.func @StateUpdates(
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateUpdates(%arg0: !arc.context) {
-  %0 = arc.context.state_offset %arg0[0] : !arc.state<i1>
+  %0 = arc.context.state_offset %arg0[0] : !arc.ref<i1, state>
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[64]
-  %1 = arc.state_read %0 : <i1>
-  // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] : !llvm.ptr -> i1
-  arc.state_write %0 = %1 : <i1>
-  // CHECK-NEXT: llvm.store [[LOAD]], [[PTR]] : i1, !llvm.ptr
+  %1 = arc.ref.load %0 : !arc.ref<i1, state>
+  // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] <alignment = 1> : !llvm.ptr -> i1
+  arc.ref.store %1, %0 : !arc.ref<i1, state>
+  // CHECK-NEXT: llvm.store [[LOAD]], [[PTR]] <alignment = 1> : i1, !llvm.ptr
   return
   // CHECK-NEXT: llvm.return
 }
@@ -166,40 +166,39 @@ func.func @seqClocks(%clk1: !seq.clock, %clk2: !seq.clock) -> !seq.clock {
 //       CHECK: [[RES2:%.+]] = llvm.and [[RES1]], [[CLK1]] : i1
 //       CHECK: llvm.return [[RES2]] : i1
 
+// Aggregates in states are loaded and stored leaf by leaf, according to the
+// Arc data layout.
 // CHECK-LABEL: llvm.func @ReadAggregates(
 // CHECK-SAME: %arg0: !llvm.ptr
 // CHECK-SAME: %arg1: !llvm.ptr
-func.func @ReadAggregates(%arg0: !arc.state<!hw.struct<a: i1, b: i1>>, %arg1: !arc.state<!hw.array<4xi1>>) {
-  // CHECK: llvm.load %arg0 : !llvm.ptr -> !llvm.struct<(i1, i1)>
-  // CHECK: llvm.load %arg1 : !llvm.ptr -> !llvm.array<4 x i1>
-  arc.state_read %arg0 : <!hw.struct<a: i1, b: i1>>
-  arc.state_read %arg1 : <!hw.array<4xi1>>
+func.func @ReadAggregates(%arg0: !arc.ref<!hw.struct<a: i1, b: i1>, state>, %arg1: !arc.ref<!hw.array<4xi1>, state>) {
+  // CHECK-NOT: llvm.load {{.*}} !llvm.struct
+  // CHECK-COUNT-2: llvm.load {{%.+}} <alignment = 1> : !llvm.ptr -> i1
+  // CHECK-NOT: llvm.load {{.*}} !llvm.array
+  // CHECK-COUNT-4: llvm.load {{%.+}} <alignment = 1> : !llvm.ptr -> i1
+  arc.ref.load %arg0 : !arc.ref<!hw.struct<a: i1, b: i1>, state>
+  arc.ref.load %arg1 : !arc.ref<!hw.array<4xi1>, state>
   return
 }
 
 // CHECK-LABEL: llvm.func @WriteStruct(
 // CHECK-SAME: %arg0: !llvm.ptr
 // CHECK-SAME: %arg1: !llvm.struct<(i1, i1)>
-func.func @WriteStruct(%arg0: !arc.state<!hw.struct<a: i1, b: i1>>, %arg1: !hw.struct<a: i1, b: i1>) {
-  // CHECK: [[CONST:%.+]] = llvm.load {{%.+}} : !llvm.ptr -> !llvm.struct<(i1, i1)>
-  %0 = hw.aggregate_constant [false, false] : !hw.struct<a: i1, b: i1>
-  // CHECK: llvm.store [[CONST]], %arg0 : !llvm.struct<(i1, i1)>, !llvm.ptr
-  // CHECK: llvm.store %arg1, %arg0 : !llvm.struct<(i1, i1)>, !llvm.ptr
-  arc.state_write %arg0 = %0 : <!hw.struct<a: i1, b: i1>>
-  arc.state_write %arg0 = %arg1 : <!hw.struct<a: i1, b: i1>>
+func.func @WriteStruct(%arg0: !arc.ref<!hw.struct<a: i1, b: i1>, state>, %arg1: !hw.struct<a: i1, b: i1>) {
+  // CHECK-DAG: [[A:%.+]] = llvm.extractvalue %arg1[1]
+  // CHECK-DAG: [[B:%.+]] = llvm.extractvalue %arg1[0]
+  // CHECK-DAG: llvm.store [[A]], {{%.+}} <alignment = 1> : i1, !llvm.ptr
+  // CHECK-DAG: llvm.store [[B]], {{%.+}} <alignment = 1> : i1, !llvm.ptr
+  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.struct<a: i1, b: i1>, state>
   return
 }
 
 // CHECK-LABEL: llvm.func @WriteArray(
 // CHECK-SAME: %arg0: !llvm.ptr
 // CHECK-SAME: %arg1: !llvm.array<4 x i1>
-func.func @WriteArray(%arg0: !arc.state<!hw.array<4xi1>>, %arg1: !hw.array<4xi1>) {
-  // CHECK: [[CONST:%.+]] = llvm.load {{%.+}} : !llvm.ptr -> !llvm.array<4 x i1>
-  %0 = hw.aggregate_constant [false, false, false, false] : !hw.array<4xi1>
-  // CHECK: llvm.store [[CONST]], %arg0 : !llvm.array<4 x i1>, !llvm.ptr
-  // CHECK: llvm.store %arg1, %arg0 : !llvm.array<4 x i1>, !llvm.ptr
-  arc.state_write %arg0 = %0 : <!hw.array<4xi1>>
-  arc.state_write %arg0 = %arg1 : <!hw.array<4xi1>>
+func.func @WriteArray(%arg0: !arc.ref<!hw.array<4xi1>, state>, %arg1: !hw.array<4xi1>) {
+  // CHECK-COUNT-4: llvm.store {{%.+}}, {{%.+}} <alignment = 1> : i1, !llvm.ptr
+  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.array<4xi1>, state>
   return
 }
 
@@ -237,30 +236,27 @@ func.func @ExecuteWithOperandsAndResults(%arg0: i42, %arg1: !hw.array<4xi19>, %a
 }
 
 // CHECK-LABEL: @issue9171
-func.func @issue9171(%arg0: !arc.state<!hw.array<4xi1>>, %idx: i2) -> (i1) {
+func.func @issue9171(%arg0: !arc.ref<!hw.array<4xi1>, state>, %idx: i2) -> (i1) {
 
-  // Load the array from memory
-  // CHECK-NEXT: [[ARRLD:%.+]]  = llvm.load %arg0 : !llvm.ptr -> !llvm.array<4 x i1>
+  // Load the array from memory, leaf by leaf, before the state is written.
+  // CHECK-COUNT-4: llvm.load {{%.+}} <alignment = 1> : !llvm.ptr -> i1
+  // CHECK-NOT: llvm.store {{.*}}, %arg0
 
   // Spill the array value on the stack
-  // CHECK-NEXT: [[CST1:%.+]]   = llvm.mlir.constant(1 : i32) : i32
-  // CHECK-NEXT: [[ALLOCA:%.+]] = llvm.alloca [[CST1]] x !llvm.array<4 x i1>
-  // CHECK-NEXT: llvm.store [[ARRLD]], [[ALLOCA]] : !llvm.array<4 x i1>, !llvm.ptr
+  // CHECK: [[ALLOCA:%.+]] = llvm.alloca {{%.+}} x !llvm.array<4 x i1>
+  // CHECK-NEXT: llvm.store {{%.+}}, [[ALLOCA]] : !llvm.array<4 x i1>, !llvm.ptr
 
-  // Write the new value to memory
-  // CHECK:      [[CPTR:%.+]]   = llvm.mlir.addressof
-  // CHECK-NEXT: [[CARR:%.+]]   = llvm.load [[CPTR]] : !llvm.ptr -> !llvm.array<4 x i1>
-  // CHECK-NEXT: llvm.store [[CARR]], %arg0 : !llvm.array<4 x i1>, !llvm.ptr
+  // Write the new value to memory, leaf by leaf.
+  // CHECK-COUNT-4: llvm.store {{%.+}}, {{%.+}} <alignment = 1> : i1, !llvm.ptr
 
   // Load saved value from the stack
-  // CHECK-NEXT: [[IDX:%.+]]    = llvm.zext %arg1 : i2 to i3
-  // CHECK-NEXT: [[GPTR:%.+]]   = llvm.getelementptr [[ALLOCA]][0, [[IDX]]]
-  // CHECK-NEXT: [[LD:%.+]]     = llvm.load [[GPTR]]
+  // CHECK: [[GPTR:%.+]] = llvm.getelementptr [[ALLOCA]][0, {{%.+}}]
+  // CHECK-NEXT: [[LD:%.+]] = llvm.load [[GPTR]]
   // CHECK-NEXT: llvm.return [[LD]] : i1
 
-  %pre = arc.state_read %arg0 : <!hw.array<4xi1>>
+  %pre = arc.ref.load %arg0 : !arc.ref<!hw.array<4xi1>, state>
   %cst = hw.aggregate_constant [false, true, true, false] : !hw.array<4xi1>
-  arc.state_write %arg0 = %cst : <!hw.array<4xi1>>
+  arc.ref.store %cst, %arg0 : !arc.ref<!hw.array<4xi1>, state>
   %get = hw.array_get %pre[%idx] : !hw.array<4xi1>, i2
   return %get : i1
 }

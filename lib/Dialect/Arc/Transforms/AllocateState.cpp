@@ -105,7 +105,7 @@ LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
   for (auto *op : ops) {
     if (isa<AllocStateOp, RootInputOp, RootOutputOp>(op)) {
       auto result = op->getResult(0);
-      auto valueType = cast<StateType>(result.getType()).getType();
+      auto valueType = cast<RefType>(result.getType()).getType();
       auto layout = dataLayout.getStateLayout(valueType);
       if (!layout)
         return op->emitOpError("cannot determine the memory layout of ")
@@ -153,12 +153,12 @@ LogicalResult AllocateStatePass::allocate(ModelOp modelOp,
 }
 
 /// Create a TraceTap attribute for the given `allocOp` if it carries one or
-/// more names. Annotates all StateWriteOp users of the allocated state to
+/// more names. Annotates all stores to the allocated state to
 /// preserve the association between the write operations and the signal.
 void AllocateStatePass::tapNamedState(AllocStateOp allocOp,
                                       IntegerAttr offset) {
   TraceTapAttr tapAttr;
-  auto valueType = cast<StateType>(allocOp.getType()).getType();
+  auto valueType = allocOp.getType().getType();
   auto typeAttr = TypeAttr::get(valueType);
   // Check for "name" or "names" attribute
   if (auto namesAttr = allocOp->getAttrOfType<ArrayAttr>("names")) {
@@ -183,8 +183,9 @@ void AllocateStatePass::tapNamedState(AllocStateOp allocOp,
   auto modelSymAttr = FlatSymbolRefAttr::get(getOperation().getSymNameAttr());
 
   for (auto *user : allocOp.getResult().getUsers()) {
-    if (auto writeUser = dyn_cast<StateWriteOp>(user)) {
-      // TODO: Can a StateWriteOp be shared across models?
+    auto writeUser = dyn_cast<RefStoreOp>(user);
+    if (writeUser && writeUser.getRef() == allocOp.getResult()) {
+      // TODO: Can a store be shared across models?
       assert(!(writeUser.getTraceTapIndex() || writeUser.getTraceTapModel()));
       writeUser.setTraceTapIndexAttr(indexAttr);
       writeUser.setTraceTapModelAttr(modelSymAttr);

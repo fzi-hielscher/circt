@@ -14,14 +14,14 @@ module attributes {dlti.dl_spec = #dlti.dl_spec<
 arc.model @test io !hw.modty<input x : i1, output y : i1> {
 ^bb0(%arg0: !arc.context):
   // CHECK-NEXT: ([[CTX:%.+]]: !arc.context):
-  %0 = arc.alloc_state : !arc.state<i1>
-  arc.alloc_state : !arc.state<i8>
-  arc.alloc_state : !arc.state<i16>
-  arc.alloc_state : !arc.state<i32>
-  arc.alloc_state : !arc.state<i64>
-  arc.alloc_state : !arc.state<i1> // make sure the current offset is not already 16-byte aligned
-  arc.alloc_state : !arc.state<i9001>
-  %1 = arc.alloc_state : !arc.state<i1>
+  %0 = arc.alloc_state : !arc.ref<i1, state>
+  arc.alloc_state : !arc.ref<i8, state>
+  arc.alloc_state : !arc.ref<i16, state>
+  arc.alloc_state : !arc.ref<i32, state>
+  arc.alloc_state : !arc.ref<i64, state>
+  arc.alloc_state : !arc.ref<i1, state> // make sure the current offset is not already 16-byte aligned
+  arc.alloc_state : !arc.ref<i9001, state>
+  %1 = arc.alloc_state : !arc.ref<i1, state>
   // CHECK-NEXT: arc.alloc_state {offset = 0 : i32}
   // CHECK-NEXT: arc.alloc_state {offset = 1 : i32}
   // CHECK-NEXT: arc.alloc_state {offset = 2 : i32}
@@ -42,12 +42,12 @@ arc.model @test io !hw.modty<input x : i1, output y : i1> {
   // CHECK-NEXT: arc.alloc_memory {offset = 1188 : i32, stride = 4 : i32} : !arc.memory<4 x i32, i1>
   // CHECK-NEXT: arc.alloc_memory {offset = 1208 : i32, stride = 8 : i32} : !arc.memory<4 x i64, i1>
   // CHECK-NEXT: arc.alloc_memory {offset = 1248 : i32, stride = 1136 : i32} : !arc.memory<4 x i9001, i1>
-  arc.root_input "x" : !arc.state<i1>
-  arc.root_output "y" : !arc.state<i1>
+  arc.root_input "x" : !arc.ref<i1, state>
+  arc.root_output "y" : !arc.ref<i1, state>
   // CHECK-NEXT: arc.root_input "x" {offset = 5792 : i32}
   // CHECK-NEXT: arc.root_output "y" {offset = 5793 : i32}
-  %2 = arc.alloc_state {names = ["foo", "bar"]} : !arc.state<i16>
-  %3 = arc.alloc_state {name = "baz"} : !arc.state<i1>
+  %2 = arc.alloc_state {names = ["foo", "bar"]} : !arc.ref<i16, state>
+  %3 = arc.alloc_state {name = "baz"} : !arc.ref<i1, state>
   // CHECK-NEXT: arc.alloc_state {names = ["foo", "bar"], offset = 5794 : i32}
   // CHECK-NEXT: arc.alloc_state {name = "baz", offset = 5796 : i32}
 
@@ -56,12 +56,12 @@ arc.model @test io !hw.modty<input x : i1, output y : i1> {
   arc.initial {
     // CHECK-NEXT: scf.execute_region {
     scf.execute_region {
-      // CHECK-NEXT: [[STATE:%.+]] = arc.context.state_offset [[CTX]][0] : !arc.state<i1>
-      // CHECK-NEXT: arc.state_read [[STATE]] : <i1>
-      arc.state_read %0 : <i1>
-      // CHECK-NEXT: [[STATE:%.+]] = arc.context.state_offset [[CTX]][1168] : !arc.state<i1>
-      // CHECK-NEXT: arc.state_read [[STATE]] : <i1>
-      arc.state_read %1 : <i1>
+      // CHECK-NEXT: [[STATE:%.+]] = arc.context.state_offset [[CTX]][0] : !arc.ref<i1, state>
+      // CHECK-NEXT: arc.ref.load [[STATE]] : !arc.ref<i1, state>
+      arc.ref.load %0 : !arc.ref<i1, state>
+      // CHECK-NEXT: [[STATE:%.+]] = arc.context.state_offset [[CTX]][1168] : !arc.ref<i1, state>
+      // CHECK-NEXT: arc.ref.load [[STATE]] : !arc.ref<i1, state>
+      arc.ref.load %1 : !arc.ref<i1, state>
       scf.yield
     }
   }
@@ -70,15 +70,15 @@ arc.model @test io !hw.modty<input x : i1, output y : i1> {
   arc.initial {
     %cstCAFE = hw.constant 0xCAFE: i16
     %cstTrue = hw.constant 1 : i1
-    // CHECK: [[STATE:%.+]] = arc.context.state_offset [[CTX]][5794] : !arc.state<i16>
-    // TAPS-NEXT:   arc.state_write [[STATE]] = %{{.+}} tap @test[0] : <i16>
-    // NOTAPS-NEXT: arc.state_write [[STATE]] = %{{.+}} : <i16>
-    arc.state_write %2 = %cstCAFE : !arc.state<i16>
+    // CHECK: [[STATE:%.+]] = arc.context.state_offset [[CTX]][5794] : !arc.ref<i16, state>
+    // TAPS-NEXT:   arc.ref.store %{{.+}}, [[STATE]] tap @test[0] : !arc.ref<i16, state>
+    // NOTAPS-NEXT: arc.ref.store %{{.+}}, [[STATE]] : !arc.ref<i16, state>
+    arc.ref.store %cstCAFE, %2 : !arc.ref<i16, state>
     scf.execute_region {
-      // CHECK: [[STATE:%.+]] = arc.context.state_offset [[CTX]][5796] : !arc.state<i1>
-      // TAPS-NEXT:   arc.state_write [[STATE]] = %{{.+}} tap @test[1] : <i1>
-      // NOTAPS-NEXT: arc.state_write [[STATE]] = %{{.+}} : <i1>
-      arc.state_write %3 = %cstTrue : !arc.state<i1>
+      // CHECK: [[STATE:%.+]] = arc.context.state_offset [[CTX]][5796] : !arc.ref<i1, state>
+      // TAPS-NEXT:   arc.ref.store %{{.+}}, [[STATE]] tap @test[1] : !arc.ref<i1, state>
+      // NOTAPS-NEXT: arc.ref.store %{{.+}}, [[STATE]] : !arc.ref<i1, state>
+      arc.ref.store %cstTrue, %3 : !arc.ref<i1, state>
       scf.yield
     }
   }
@@ -90,7 +90,7 @@ arc.model @StructPadding io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   // This !hw.struct is only 19 bits wide, but mapped to an !llvm.struct, each
   // field gets byte-aligned.
-  arc.alloc_state : !arc.state<!hw.struct<tag: i5, sign_ext: i1, offset: i3, size: i2>>
+  arc.alloc_state : !arc.ref<!hw.struct<tag: i5, sign_ext: i1, offset: i3, size: i2>, state>
 }
 
 // CHECK-LABEL: arc.model @ArrayPadding
@@ -99,7 +99,7 @@ arc.model @ArrayPadding io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   // This !hw.array is only 18 bits wide, but mapped to an !llvm.array, each
   // element gets aligned to the next power-of-two.
-  arc.alloc_state : !arc.state<!hw.array<2xi9>>
+  arc.alloc_state : !arc.ref<!hw.array<2xi9>, state>
 }
 
 // CHECK-LABEL: arc.model @UnionMaxVariant
@@ -108,7 +108,7 @@ arc.model @UnionMaxVariant io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   // A !hw.union is sized by its largest variant, not the sum of its variants,
   // so this allocates 8 bytes for the i64 rather than 9 for both fields.
-  arc.alloc_state : !arc.state<!hw.union<small: i8, big: i64>>
+  arc.alloc_state : !arc.ref<!hw.union<small: i8, big: i64>, state>
 }
 
 // CHECK-LABEL: arc.model @UnionVariantPadding
@@ -117,7 +117,7 @@ arc.model @UnionVariantPadding io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   // Like struct fields and array elements, each variant is widened to a byte
   // and aligned to a power of two: the i9 maps to 16 bits, giving 2 bytes.
-  arc.alloc_state : !arc.state<!hw.union<x: i9, y: i3>>
+  arc.alloc_state : !arc.ref<!hw.union<x: i9, y: i3>, state>
 }
 
 // CHECK-LABEL: arc.model @UnionOffset
@@ -126,7 +126,7 @@ arc.model @UnionOffset io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   // An explicit per-variant bit offset is honored when sizing the union: the
   // i8 sits at bit 64, requiring 9 bytes of storage.
-  arc.alloc_state : !arc.state<!hw.union<x: i8 offset 64, y: i8>>
+  arc.alloc_state : !arc.ref<!hw.union<x: i8 offset 64, y: i8>, state>
 }
 
 // CHECK-LABEL: arc.model @UnionNested
@@ -135,7 +135,7 @@ arc.model @UnionNested io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   // Variant widths are computed recursively, so the larger struct variant of
   // two i16 fields determines the 4-byte size.
-  arc.alloc_state : !arc.state<!hw.union<x: !hw.struct<a: i16, b: i16>, y: i8>>
+  arc.alloc_state : !arc.ref<!hw.union<x: !hw.struct<a: i16, b: i16>, y: i8>, state>
 }
 
 // A model without states requires no storage beyond its context.

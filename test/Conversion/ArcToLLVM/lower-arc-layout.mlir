@@ -25,8 +25,9 @@ func.func @Element(%arg0: !arc.ref<!hw.array<3x!hw.struct<a: i8, b: i32>>, local
 // CHECK-LABEL: func.func @StateRead
 func.func @StateRead(%arg0: !arc.context) -> i32 {
   // CHECK-NEXT: [[STATE:%.+]] = arc.context.state_offset %arg0[4]
-  // CHECK-NEXT: arc.state_read [[STATE]]
-  %0 = arc.context.state_offset %arg0[4] : !arc.state<i32>
-  %1 = arc.state_read %0 : <i32>
+  // CHECK-NEXT: [[PTR:%.+]] = builtin.unrealized_conversion_cast [[STATE]]
+  // CHECK-NEXT: llvm.load [[PTR]] <alignment = 4> : !llvm.ptr -> i32
+  %0 = arc.context.state_offset %arg0[4] : !arc.ref<i32, state>
+  %1 = arc.ref.load %0 : !arc.ref<i32, state>
   return %1 : i32
 }

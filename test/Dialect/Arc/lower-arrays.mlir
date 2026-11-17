@@ -112,12 +112,12 @@ func.func @test_array_create(%a: i32, %b: i32) -> !hw.array<2xi32> {
 
 // States keep their array type.
 // CHECK-LABEL: func.func @test_storage_get
-// CHECK-SAME: -> !arc.state<!hw.array<2xi32>>
-// CHECK-NEXT: %0 = arc.context.state_offset %arg0[0] : !arc.state<!hw.array<2xi32>>
-// CHECK-NEXT: return %0 : !arc.state<!hw.array<2xi32>>
-func.func @test_storage_get(%a: !arc.context) -> !arc.state<!hw.array<2xi32>> {
-  %0 = arc.context.state_offset %a[0] : !arc.state<!hw.array<2xi32>>
-  return %0 : !arc.state<!hw.array<2xi32>>
+// CHECK-SAME: -> !arc.ref<!hw.array<2xi32>, state>
+// CHECK-NEXT: %0 = arc.context.state_offset %arg0[0] : !arc.ref<!hw.array<2xi32>, state>
+// CHECK-NEXT: return %0 : !arc.ref<!hw.array<2xi32>, state>
+func.func @test_storage_get(%a: !arc.context) -> !arc.ref<!hw.array<2xi32>, state> {
+  %0 = arc.context.state_offset %a[0] : !arc.ref<!hw.array<2xi32>, state>
+  return %0 : !arc.ref<!hw.array<2xi32>, state>
 }
 
 // CHECK-LABEL: func.func @test_mux
@@ -130,27 +130,25 @@ func.func @test_mux(%a: !hw.array<2xi32>, %b: !hw.array<2xi32>, %c: i1) -> !hw.a
 }
 
 // CHECK-LABEL: func.func @test_alloc_state
-// CHECK: arc.alloc_state : !arc.state<!hw.array<2xi32>>
-func.func @test_alloc_state(%arg0: !arc.context) -> !arc.state<!hw.array<2xi32>> {
-  %0 = arc.alloc_state : !arc.state<!hw.array<2xi32>>
-  return %0 : !arc.state<!hw.array<2xi32>>
+// CHECK: arc.alloc_state : !arc.ref<!hw.array<2xi32>, state>
+func.func @test_alloc_state(%arg0: !arc.context) -> !arc.ref<!hw.array<2xi32>, state> {
+  %0 = arc.alloc_state : !arc.ref<!hw.array<2xi32>, state>
+  return %0 : !arc.ref<!hw.array<2xi32>, state>
 }
 
 // A state read copies the state into a local buffer, here the sret buffer.
 // CHECK-LABEL: func.func @test_state_read
-// CHECK-NEXT: %[[X:.*]] = arc.ref.from_state %arg1 : !arc.state<!hw.array<2xi32>>
-// CHECK-NEXT: arc.ref.copy %arg0, %[[X]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, state>
+// CHECK-NEXT: arc.ref.copy %arg0, %arg1 : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, state>
 // CHECK-NEXT: return %arg0
-func.func @test_state_read(%arg0: !arc.state<!hw.array<2xi32>>) -> !hw.array<2xi32> {
-  %0 = arc.state_read %arg0 : <!hw.array<2xi32>>
+func.func @test_state_read(%arg0: !arc.ref<!hw.array<2xi32>, state>) -> !hw.array<2xi32> {
+  %0 = arc.ref.load %arg0 : !arc.ref<!hw.array<2xi32>, state>
   return %0 : !hw.array<2xi32>
 }
 
 // CHECK-LABEL: func.func @test_state_write
-// CHECK-NEXT: %[[X:.*]] = arc.ref.from_state %arg0 : !arc.state<!hw.array<2xi32>>
-// CHECK-NEXT: arc.ref.copy %[[X]], %arg1 : !arc.ref<!hw.array<2xi32>, state>, !arc.ref<!hw.array<2xi32>, local>
-func.func @test_state_write(%arg0: !arc.state<!hw.array<2xi32>>, %arg1: !hw.array<2xi32>) {
-  arc.state_write %arg0 = %arg1 : <!hw.array<2xi32>>
+// CHECK-NEXT: arc.ref.copy %arg0, %arg1 : !arc.ref<!hw.array<2xi32>, state>, !arc.ref<!hw.array<2xi32>, local>
+func.func @test_state_write(%arg0: !arc.ref<!hw.array<2xi32>, state>, %arg1: !hw.array<2xi32>) {
+  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.array<2xi32>, state>
   return
 }
 

@@ -22,10 +22,6 @@ MLIR_CAPI_EXPORTED void registerArcPasses(void);
 // Type API.
 //===----------------------------------------------------------------------===//
 
-MLIR_CAPI_EXPORTED bool arcTypeIsAState(MlirType type);
-MLIR_CAPI_EXPORTED MlirType arcStateTypeGet(MlirType innerType);
-MLIR_CAPI_EXPORTED MlirType arcStateTypeGetType(MlirType type);
-
 MLIR_CAPI_EXPORTED bool arcTypeIsAMemory(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGet(unsigned numWords,
                                              MlirType wordType,

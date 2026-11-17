@@ -1,8 +1,8 @@
-// RUN: circt-opt %s -arc-insert-runtime -arc-infer-context -lower-arc-to-llvm -canonicalize | FileCheck %s
+// RUN: circt-opt %s -arc-insert-runtime -arc-infer-context -arc-lower-layout -lower-arc-to-llvm -canonicalize | FileCheck %s
 
 func.func @bar(%s: !arc.context, %v: i130) {
-  %s1 = arc.context.state_offset %s[4] : !arc.state<i130>
-  arc.state_write %s1 = %v tap @foo[1] : <i130>
+  %s1 = arc.context.state_offset %s[4] : !arc.ref<i130, state>
+  arc.ref.store %v, %s1 tap @foo[1] : !arc.ref<i130, state>
   return
 }
 
@@ -10,9 +10,9 @@ arc.model @foo io !hw.modty<> storageBytes 17 traceTaps [#arc.trace_tap<i32, 0, 
   ^bb0(%arg0: !arc.context):
   %cst_i32 = hw.constant 123 : i32
   %cst_i130 = hw.constant -1 : i130
-  %s0 = arc.context.state_offset %arg0[0] : !arc.state<i32>
+  %s0 = arc.context.state_offset %arg0[0] : !arc.ref<i32, state>
   func.call @bar(%arg0, %cst_i130): (!arc.context, i130) -> ()
-  arc.state_write %s0 = %cst_i32 tap @foo[0] : <i32>
+  arc.ref.store %cst_i32, %s0 tap @foo[0] : !arc.ref<i32, state>
 }
 
 // CHECK-DAG: llvm.func private @_arc_trace_instrument_i192(%arg0: !llvm.ptr, %arg1: i64, %arg2: i192)

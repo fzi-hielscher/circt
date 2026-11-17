@@ -62,7 +62,7 @@ LogicalResult circt::arc::collectStates(ModelOp modelOp,
       stateInfo.offset = opOffset.getValue().getZExtValue();
       // Integers report their bit width. Other types report the number of bits
       // they occupy in memory.
-      auto valueType = cast<StateType>(result.getType()).getType();
+      auto valueType = cast<RefType>(result.getType()).getType();
       if (auto intType = dyn_cast<IntegerType>(valueType)) {
         stateInfo.numBits = intType.getWidth();
       } else {

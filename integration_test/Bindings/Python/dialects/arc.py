@@ -12,15 +12,6 @@ with Context() as ctx, Location.unknown():
 
   i1 = IntegerType.get_signless(1)
   i8 = IntegerType.get_signless(8)
-  i32 = IntegerType.get_signless(32)
-
-  # Test StateType
-  # CHECK: !arc.state<i32>
-  state_type = arc.StateType.get(i32)
-  print(state_type)
-
-  # CHECK: type: i32
-  print(f"type: {state_type.type}")
 
   # Test MemoryType
   # CHECK: !arc.memory<16 x i8, i8>

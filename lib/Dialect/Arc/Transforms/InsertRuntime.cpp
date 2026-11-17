@@ -174,7 +174,7 @@ struct GlobalRuntimeContext {
   LogicalResult buildRuntimeModelOps();
   /// Find and assign instances of the registered models within the root module
   LogicalResult collectInstances();
-  /// Collect tapped StateWriteOps, assign them to their model, and build the
+  /// Collect tapped stores, assign them to their model, and build the
   /// trace instrumentation functions for the required types
   LogicalResult buildTraceInstrumentation();
 
@@ -231,7 +231,7 @@ struct RuntimeModelContext {
     instances.push_back(instantiateOp);
   }
 
-  void addTappedStateWrite(StateWriteOp &writeOp) {
+  void addTappedStateWrite(RefStoreOp &writeOp) {
     assert(writeOp.getTraceTapModel().has_value() &&
            writeOp.getTraceTapIndex().has_value());
     assert(modelOp.getSymNameAttr() ==
@@ -257,8 +257,8 @@ struct RuntimeModelContext {
   SmallVector<SimInstantiateOp> instances;
   /// The model's corresponding RuntimeModelOp
   RuntimeModelOp runtimeModelOp;
-  // StateWrite ops referring to one of this model's trace taps
-  SmallVector<StateWriteOp> tappedWrites;
+  // Stores referring to one of this model's trace taps
+  SmallVector<RefStoreOp> tappedWrites;
 
 private:
   LogicalResult lowerInstance(SimInstantiateOp &instance);
@@ -351,7 +351,7 @@ LogicalResult GlobalRuntimeContext::buildTraceInstrumentation() {
   swapTraceBufferFn.used = true;
   SetVector<Type> tappedTypes;
 
-  mlirModuleOp.getBody()->walk([&](StateWriteOp writeOp) {
+  mlirModuleOp.getBody()->walk([&](RefStoreOp writeOp) {
     if (!writeOp.getTraceTapModel().has_value())
       return;
     auto modelCtxt = models.find(writeOp.getTraceTapModelAttr().getAttr());
@@ -555,7 +555,7 @@ LogicalResult RuntimeModelContext::insertTraceInstrumentation() {
     writeOp.setTraceTapIndex(std::nullopt);
     writeOp.setTraceTapModel(std::nullopt);
     // Test if the new value differs from the old value
-    auto oldRead = StateReadOp::create(builder, writeOp.getState());
+    auto oldRead = RefLoadOp::create(builder, writeOp.getRef());
     auto hasChanged = LLVM::ICmpOp::create(builder, LLVM::ICmpPredicate::ne,
                                            writeOp.getValue(), oldRead);
     scf::IfOp::create(

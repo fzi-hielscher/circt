@@ -4,6 +4,6 @@ arc.model @NestedAlloc io !hw.modty<> {
 ^bb0(%arg0: !arc.context):
   arc.initial {
     // expected-error @below {{'arc.alloc_state' op must be located in the body of the model}}
-    arc.alloc_state : !arc.state<i1>
+    arc.alloc_state : !arc.ref<i1, state>
   }
 }

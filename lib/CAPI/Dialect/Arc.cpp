@@ -24,18 +24,6 @@ void registerArcPasses() { circt::arc::registerPasses(); }
 // Type API.
 //===----------------------------------------------------------------------===//
 
-bool arcTypeIsAState(MlirType type) {
-  return llvm::isa<StateType>(unwrap(type));
-}
-
-MlirType arcStateTypeGet(MlirType innerType) {
-  return wrap(StateType::get(unwrap(innerType)));
-}
-
-MlirType arcStateTypeGetType(MlirType type) {
-  return wrap(llvm::cast<StateType>(unwrap(type)).getType());
-}
-
 bool arcTypeIsAMemory(MlirType type) {
   return llvm::isa<MemoryType>(unwrap(type));
 }

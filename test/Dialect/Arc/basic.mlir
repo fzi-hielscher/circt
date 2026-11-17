@@ -56,9 +56,9 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 
 // CHECK-LABEL: func.func @StorageAccess
 func.func @StorageAccess(%arg0: !arc.context) {
-  // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.state<i9>
+  // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.ref<i9, state>
   // CHECK-NEXT: arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
-  %0 = arc.context.state_offset %arg0[42] : !arc.state<i9>
+  %0 = arc.context.state_offset %arg0[42] : !arc.ref<i9, state>
   %1 = arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
   return
 }
@@ -311,14 +311,14 @@ func.func @with_rt() {
 }
 
 // CHECK-LABEL: func.func @ReadsWrites(
-// CHECK-SAME: %arg0: !arc.state<i42>
+// CHECK-SAME: %arg0: !arc.ref<i42, state>
 // CHECK-SAME: %arg1: i42
 // CHECK-SAME: %arg2: i1
-func.func @ReadsWrites(%arg0: !arc.state<i42>, %arg1: i42, %arg2: i1) {
-  // CHECK: arc.state_read %arg0 : <i42>
-  arc.state_read %arg0 : <i42>
-  // CHECK: arc.state_write %arg0 = %arg1 : <i42>
-  arc.state_write %arg0 = %arg1 : <i42>
+func.func @ReadsWrites(%arg0: !arc.ref<i42, state>, %arg1: i42, %arg2: i1) {
+  // CHECK: arc.ref.load %arg0 : !arc.ref<i42, state>
+  arc.ref.load %arg0 : !arc.ref<i42, state>
+  // CHECK: arc.ref.store %arg1, %arg0 : !arc.ref<i42, state>
+  arc.ref.store %arg1, %arg0 : !arc.ref<i42, state>
   return
 }
 

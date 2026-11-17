@@ -133,28 +133,6 @@ struct AllocStateLikeOpLowering : public OpConversionPattern<ConcreteOp> {
   }
 };
 
-struct StateReadOpLowering : public OpConversionPattern<arc::StateReadOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::StateReadOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto type = typeConverter->convertType(op.getType());
-    rewriter.replaceOpWithNewOp<LLVM::LoadOp>(op, type, adaptor.getState());
-    return success();
-  }
-};
-
-struct StateWriteOpLowering : public OpConversionPattern<arc::StateWriteOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::StateWriteOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getValue(),
-                                               adaptor.getState());
-    return success();
-  }
-};
-
 struct AsContextOpLowering : public OpConversionPattern<arc::AsContextOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult
@@ -1371,9 +1349,6 @@ void LowerArcToLLVMPass::runOnOperation() {
   converter.addConversion([&](MemoryType type) {
     return LLVM::LLVMPointerType::get(type.getContext());
   });
-  converter.addConversion([&](StateType type) {
-    return LLVM::LLVMPointerType::get(type.getContext());
-  });
   converter.addConversion([&](SimModelInstanceType type) {
     return LLVM::LLVMPointerType::get(type.getContext());
   });
@@ -1440,9 +1415,7 @@ void LowerArcToLLVMPass::runOnOperation() {
     SeqConstClockLowering,
     SetNextWakeupOpLowering,
     SimSetTimeOpLowering,
-    StateReadOpLowering,
     ContextStateOffsetOpLowering,
-    StateWriteOpLowering,
     TerminateOpLowering,
     TimeToIntOpLowering,
     ZeroCountOpLowering

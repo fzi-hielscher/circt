@@ -29,13 +29,6 @@ func.func @Alloc() -> !arc.ref<!hw.array<3xi16>, local> {
   return %0 : !arc.ref<!hw.array<3xi16>, local>
 }
 
-// CHECK-LABEL: @FromState
-// CHECK-NEXT: llvm.return %arg0
-func.func @FromState(%arg0: !arc.state<!hw.array<2xi32>>) -> !arc.ref<!hw.array<2xi32>, state> {
-  %0 = arc.ref.from_state %arg0 : !arc.state<!hw.array<2xi32>>
-  return %0 : !arc.ref<!hw.array<2xi32>, state>
-}
-
 // CHECK-LABEL: @ArrayElement
 // CHECK-NEXT: %[[MAX:.*]] = llvm.mlir.constant(3 : i64)
 // CHECK-NEXT: %[[IDX:.*]] = llvm.intr.umin(%arg1, %[[MAX]])

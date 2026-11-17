@@ -19,18 +19,6 @@ include "circt/Dialect/HW/HWTypeInterfaces.td"
 class ArcTypeDef<string name, list<Trait> traits = []> :
   TypeDef<ArcDialect, name, traits> { }
 
-def StateType : ArcTypeDef<"State"> {
-  let mnemonic = "state";
-  let parameters = (ins "::mlir::Type":$type);
-  let assemblyFormat = "`<` $type `>`";
-  let genVerifyDecl = 1;
-  let builders = [
-    AttrBuilderWithInferredContext<(ins "::mlir::Type":$type), [{
-      return $_get(type.getContext(), type);
-    }]>
-  ];
-}
-
 def MemoryType : ArcTypeDef<"Memory"> {
   let mnemonic = "memory";
   let parameters = (ins "unsigned":$numWords,
@@ -149,6 +137,13 @@ class RefOf<Pred pred, string summary> : Type<
                 "::llvm::cast<::circt::arc::RefType>($_self).getType()", pred>
   ]>,
   "reference to " # summary, "::circt::arc::RefType">;
+
+def StateRefType : Type<
+  And<[
+    CPred<"::llvm::isa<::circt::arc::RefType>($_self)">,
+    CPred<"::llvm::cast<::circt::arc::RefType>($_self).isState()">
+  ]>,
+  "reference into the model state", "::circt::arc::RefType">;
 
 def ArrayRefType : RefOf<CPred<"::llvm::isa<::circt::hw::ArrayType>($_self)">,
                          "an array">;

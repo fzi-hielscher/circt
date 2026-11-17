@@ -431,8 +431,8 @@ hw.module @vectorize(in %in0: i4, in %in1: i4, out out0: i4) {
 
 // -----
 
-// expected-error @below {{state type must be storable in memory}}
-func.func @InvalidStateType(%arg0: !arc.state<index>)
+// expected-error @below {{referenced type must be storable in memory}}
+func.func @InvalidStateType(%arg0: !arc.ref<index, state>)
 
 // -----
 
@@ -474,8 +474,8 @@ arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
 }
 
 // expected-note @below {{initializer declared here:}}
-func.func @Bar(!arc.state<i1>) {
-^bb0(%arg0: !arc.state<i1>):
+func.func @Bar(!arc.ref<i1, state>) {
+^bb0(%arg0: !arc.ref<i1, state>):
   return
 }
 
@@ -487,8 +487,8 @@ arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
 }
 
 // expected-note @below {{finalizer declared here:}}
-func.func @Bar(!arc.state<i1>) {
-^bb0(%arg0: !arc.state<i1>):
+func.func @Bar(!arc.ref<i1, state>) {
+^bb0(%arg0: !arc.ref<i1, state>):
   return
 }
 

@@ -51,7 +51,7 @@ hw.module @Empty() {}
 
 // CHECK-LABEL: arc.model @InputToOutput
 hw.module @InputToOutput(in %a: i42, out b: i42) {
-  // CHECK:      [[TMP1:%.+]] = arc.state_read %in_a
+  // CHECK:      [[TMP1:%.+]] = arc.ref.load %in_a
   // CHECK-NEXT: [[TMP2:%.+]] = comb.xor [[TMP1]]
   // CHECK-NEXT: [[TMP3:%.+]] = func.call @IdI42([[TMP2]])
   %2 = comb.xor %1 : i42
@@ -60,7 +60,7 @@ hw.module @InputToOutput(in %a: i42, out b: i42) {
   // CHECK-NEXT: func.call @ConsumeI42([[TMP2]])
   func.call @ConsumeI42(%0) : (i42) -> ()
   // CHECK-NEXT: [[TMP4:%.+]] = comb.xor [[TMP3]]
-  // CHECK-NEXT: arc.state_write %out_b = [[TMP4]]
+  // CHECK-NEXT: arc.ref.store [[TMP4]], %out_b
   hw.output %2 : i42
 }
 
@@ -69,17 +69,17 @@ hw.module @ReadsBeforeUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
   // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK:      scf.if {{%.+}} {
-  // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read [[Q0]]
+  // CHECK-NEXT:   [[TMP1:%.+]] = arc.ref.load [[Q0]]
   // CHECK-NEXT:   [[TMP2:%.+]] = arc.call @IdI42Arc([[TMP1]])
-  // CHECK-NEXT:   arc.state_write [[Q1]] = [[TMP2]]
-  // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT:   arc.ref.store [[TMP2]], [[Q1]]
+  // CHECK-NEXT:   [[TMP1:%.+]] = arc.ref.load %in_a
   // CHECK-NEXT:   [[TMP2:%.+]] = arc.call @IdI42Arc([[TMP1]])
-  // CHECK-NEXT:   arc.state_write [[Q0]] = [[TMP2]]
+  // CHECK-NEXT:   arc.ref.store [[TMP2]], [[Q0]]
   // CHECK-NEXT: }
   %q1 = arc.state @IdI42Arc(%q0) clock %clock latency 1 {names = ["q1"]} : (i42) -> i42
   %q0 = arc.state @IdI42Arc(%a) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
-  // CHECK-NEXT: [[TMP:%.+]] = arc.state_read [[Q1]]
-  // CHECK-NEXT: arc.state_write %out_b = [[TMP]]
+  // CHECK-NEXT: [[TMP:%.+]] = arc.ref.load [[Q1]]
+  // CHECK-NEXT: arc.ref.store [[TMP]], %out_b
   hw.output %q1 : i42
 }
 
@@ -87,18 +87,18 @@ hw.module @ReadsBeforeUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
 hw.module @ReadsAfterUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
-  // CHECK: [[Q0_OLD:%.+]] = arc.state_read [[Q0]]
+  // CHECK: [[Q0_OLD:%.+]] = arc.ref.load [[Q0]]
   // CHECK:      scf.if {{%.+}} {
-  // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT:   [[TMP1:%.+]] = arc.ref.load %in_a
   // CHECK-NEXT:   [[TMP2:%.+]] = arc.call @IdI42Arc([[TMP1]])
-  // CHECK-NEXT:   arc.state_write [[Q0]] = [[TMP2]]
+  // CHECK-NEXT:   arc.ref.store [[TMP2]], [[Q0]]
   // CHECK-NEXT:   [[TMP:%.+]] = arc.call @IdI42Arc([[Q0_OLD]])
-  // CHECK-NEXT:   arc.state_write [[Q1]] = [[TMP]]
+  // CHECK-NEXT:   arc.ref.store [[TMP]], [[Q1]]
   // CHECK-NEXT: }
   %q0 = arc.state @IdI42Arc(%a) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
   %q1 = arc.state @IdI42Arc(%q0) clock %clock latency 1 {names = ["q1"]} : (i42) -> i42
-  // CHECK-NEXT: [[TMP:%.+]] = arc.state_read [[Q1]]
-  // CHECK-NEXT: arc.state_write %out_b = [[TMP]]
+  // CHECK-NEXT: [[TMP:%.+]] = arc.ref.load [[Q1]]
+  // CHECK-NEXT: arc.ref.store [[TMP]], %out_b
   hw.output %q1 : i42
 }
 
@@ -106,32 +106,32 @@ hw.module @ReadsAfterUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
 hw.module @ClockDivBy4(in %clock: !seq.clock, out z: !seq.clock) {
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
-  // CHECK: [[TMP1:%.+]] = arc.state_read %in_clock
+  // CHECK: [[TMP1:%.+]] = arc.ref.load %in_clock
   // CHECK: [[TMP2:%.+]] = seq.from_clock [[TMP1]]
   // CHECK: [[CLOCK_EDGE:%.+]] = comb.and {{%.+}}, [[TMP2]]
   // CHECK: scf.if [[CLOCK_EDGE]] {
-  // CHECK:   arc.state_write [[Q0]]
+  // CHECK:   arc.ref.store {{%.+}}, [[Q0]]
   // CHECK: }
   %q0 = arc.state @Not(%q0) clock %clock latency 1 {names = ["q0"]} : (!seq.clock) -> !seq.clock
-  // CHECK: [[TMP1:%.+]] = arc.state_read [[Q0]]
+  // CHECK: [[TMP1:%.+]] = arc.ref.load [[Q0]]
   // CHECK: [[TMP2:%.+]] = seq.from_clock [[TMP1]]
   // CHECK: [[Q0_EDGE:%.+]] = comb.and {{%.+}}, [[TMP2]]
   // CHECK: scf.if [[Q0_EDGE]] {
-  // CHECK:   arc.state_write [[Q1]]
+  // CHECK:   arc.ref.store {{%.+}}, [[Q1]]
   // CHECK: }
   %q1 = arc.state @Not(%q1) clock %q0 latency 1 {names = ["q1"]} : (!seq.clock) -> !seq.clock
-  // CHECK: [[Q1_NEW:%.+]] = arc.state_read [[Q1]]
-  // CHECK: arc.state_write %out_z = [[Q1_NEW]]
+  // CHECK: [[Q1_NEW:%.+]] = arc.ref.load [[Q1]]
+  // CHECK: arc.ref.store [[Q1_NEW]], %out_z
   hw.output %q1 : !seq.clock
 }
 
 // CHECK-LABEL: arc.model @EnablePort
 hw.module @EnablePort(in %clock: !seq.clock, in %a: i42, in %en: i1) {
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:   [[EN:%.+]] = arc.ref.load %in_en
   // CHECK:   scf.if [[EN]] {
-  // CHECK:     arc.state_write
-  // CHECK:     arc.state_write
+  // CHECK:     arc.ref.store
+  // CHECK:     arc.ref.store
   // CHECK:   }
   // CHECK: }
   %q0 = arc.state @IdI42Arc(%a) clock %clock enable %en latency 1 : (i42) -> i42
@@ -141,12 +141,12 @@ hw.module @EnablePort(in %clock: !seq.clock, in %a: i42, in %en: i1) {
 // CHECK-LABEL: arc.model @EnableLocal
 hw.module @EnableLocal(in %clock: !seq.clock, in %a: i42) {
   // CHECK: [[TMP1:%.+]] = hw.constant 9001
-  // CHECK: [[TMP2:%.+]] = arc.state_read %in_a
+  // CHECK: [[TMP2:%.+]] = arc.ref.load %in_a
   // CHECK: [[TMP3:%.+]] = comb.icmp ne [[TMP2]], [[TMP1]]
   // CHECK: scf.if {{%.+}} {
   // CHECK:   scf.if [[TMP3]] {
-  // CHECK:     arc.state_write
-  // CHECK:     arc.state_write
+  // CHECK:     arc.ref.store
+  // CHECK:     arc.ref.store
   // CHECK:   }
   // CHECK: }
   %0 = hw.constant 9001 : i42
@@ -158,10 +158,10 @@ hw.module @EnableLocal(in %clock: !seq.clock, in %a: i42) {
 // CHECK-LABEL: arc.model @Reset
 hw.module @Reset(in %clock: !seq.clock, in %a: i42, in %reset: i1) {
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[RESET:%.+]] = arc.state_read %in_reset
+  // CHECK:   [[RESET:%.+]] = arc.ref.load %in_reset
   // CHECK:   scf.if [[RESET]] {
-  // CHECK:     arc.state_write
-  // CHECK:     arc.state_write
+  // CHECK:     arc.ref.store
+  // CHECK:     arc.ref.store
   // CHECK:   }
   // CHECK: }
   %q0 = arc.state @IdI42Arc(%a) clock %clock reset %reset latency 1 : (i42) -> i42
@@ -171,12 +171,12 @@ hw.module @Reset(in %clock: !seq.clock, in %a: i42, in %reset: i1) {
 // CHECK-LABEL: arc.model @ResetLocal
 hw.module @ResetLocal(in %clock: !seq.clock, in %a: i42) {
   // CHECK: [[TMP1:%.+]] = hw.constant 9001
-  // CHECK: [[TMP2:%.+]] = arc.state_read %in_a
+  // CHECK: [[TMP2:%.+]] = arc.ref.load %in_a
   // CHECK: [[TMP3:%.+]] = comb.icmp ne [[TMP2]], [[TMP1]]
   // CHECK: scf.if {{%.+}} {
   // CHECK:   scf.if [[TMP3]] {
-  // CHECK:     arc.state_write
-  // CHECK:     arc.state_write
+  // CHECK:     arc.ref.store
+  // CHECK:     arc.ref.store
   // CHECK:   }
   // CHECK: }
   %0 = hw.constant 9001 : i42
@@ -192,25 +192,25 @@ hw.module @ResetAndEnable(in %clock: !seq.clock, in %a: i42, in %reset: i1, in %
   // CHECK: [[Q2:%.+]] = arc.alloc_state {name = "q2"}
   // CHECK: [[Q3:%.+]] = arc.alloc_state {name = "q3"}
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:   [[EN:%.+]] = arc.ref.load %in_en
   // CHECK:   scf.if [[EN]] {
-  // CHECK:     arc.state_write [[Q0]]
+  // CHECK:     arc.ref.store {{%.+}}, [[Q0]]
   // CHECK:   }
-  // CHECK:   [[RESET:%.+]] = arc.state_read %in_reset
+  // CHECK:   [[RESET:%.+]] = arc.ref.load %in_reset
   // CHECK:   scf.if [[RESET]] {
   // CHECK:     [[TMP:%.+]] = hw.constant 0
-  // CHECK:     arc.state_write [[Q1]] = [[TMP]]
+  // CHECK:     arc.ref.store [[TMP]], [[Q1]]
   // CHECK:     [[TMP:%.+]] = hw.constant 0
-  // CHECK:     arc.state_write [[Q2]] = [[TMP]]
+  // CHECK:     arc.ref.store [[TMP]], [[Q2]]
   // CHECK:     [[TMP:%.+]] = hw.constant 0
-  // CHECK:     arc.state_write [[Q3]] = [[TMP]]
+  // CHECK:     arc.ref.store [[TMP]], [[Q3]]
   // CHECK:   } else {
-  // CHECK:     [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:     [[EN:%.+]] = arc.ref.load %in_en
   // CHECK:     scf.if [[EN]] {
-  // CHECK:       arc.state_write [[Q1]]
-  // CHECK:       arc.state_write [[Q2]]
+  // CHECK:       arc.ref.store {{%.+}}, [[Q1]]
+  // CHECK:       arc.ref.store {{%.+}}, [[Q2]]
   // CHECK:     }
-  // CHECK:     arc.state_write [[Q3]]
+  // CHECK:     arc.ref.store {{%.+}}, [[Q3]]
   // CHECK:   }
   // CHECK: }
   %q0 = arc.state @IdI42Arc(%a) clock %clock enable %en latency 1 {names = ["q0"]} : (i42) -> i42
@@ -228,27 +228,27 @@ hw.module @BlackBox(in %clock: !seq.clock, in %a: i42, out b: i42) {
   // CHECK: [[R:%.+]] = arc.alloc_state {name = "ext/r"}
   // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   arc.state_write [[Q0]]
+  // CHECK:   arc.ref.store {{%.+}}, [[Q0]]
   // CHECK: }
   %0 = arc.state @IdI42Arc(%a) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
-  // CHECK: [[Q0_NEW:%.+]] = arc.state_read [[Q0]]
-  // CHECK: [[S_NEW:%.+]] = arc.state_read [[S]]
+  // CHECK: [[Q0_NEW:%.+]] = arc.ref.load [[Q0]]
+  // CHECK: [[S_NEW:%.+]] = arc.ref.load [[S]]
   // CHECK: [[TMP:%.+]] = comb.and [[Q0_NEW]], [[S_NEW]]
-  // CHECK: [[Q0_NEW:%.+]] = arc.state_read [[Q0]]
-  // CHECK: arc.state_write [[P]] = [[Q0_NEW]]
-  // CHECK: arc.state_write [[Q]] = [[TMP]]
+  // CHECK: [[Q0_NEW:%.+]] = arc.ref.load [[Q0]]
+  // CHECK: arc.ref.store [[Q0_NEW]], [[P]]
+  // CHECK: arc.ref.store [[TMP]], [[Q]]
   %1 = comb.and %0, %3 : i42
   %2, %3 = hw.instance "ext" @BlackBoxExt(p: %0: i42, q: %1: i42) -> (r: i42, s: i42)
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[S_NEW:%.+]] = arc.state_read [[S]]
+  // CHECK:   [[S_NEW:%.+]] = arc.ref.load [[S]]
   // CHECK:   [[TMP:%.+]] = arc.call @IdI42Arc([[S_NEW]])
-  // CHECK:   arc.state_write [[Q1]] = [[TMP]]
+  // CHECK:   arc.ref.store [[TMP]], [[Q1]]
   // CHECK: }
   %4 = arc.state @IdI42Arc(%3) clock %clock latency 1 {names = ["q1"]} : (i42) -> i42
-  // CHECK: [[R_NEW:%.+]] = arc.state_read [[R]]
-  // CHECK: [[Q1_NEW:%.+]] = arc.state_read [[Q1]]
+  // CHECK: [[R_NEW:%.+]] = arc.ref.load [[R]]
+  // CHECK: [[Q1_NEW:%.+]] = arc.ref.load [[Q1]]
   // CHECK: [[TMP:%.+]] = comb.or [[R_NEW]], [[Q1_NEW]]
-  // CHECK: arc.state_write %out_b = [[TMP]]
+  // CHECK: arc.ref.store [[TMP]], %out_b
   %5 = comb.or %2, %4 : i42
   hw.output %5 : i42
 }
@@ -259,17 +259,17 @@ hw.module.extern private @BlackBoxExt(in %p: i42, in %q: i42, out r: i42, out s:
 hw.module @MemoryInputToOutput(in %clock: !seq.clock, in %a: i2, in %b: i42, out c: i42) {
   // CHECK: [[MEM:%.+]] = arc.alloc_memory
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[A:%.+]] = arc.state_read %in_a
-  // CHECK:   [[B:%.+]] = arc.state_read %in_b
+  // CHECK:   [[A:%.+]] = arc.ref.load %in_a
+  // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI2AndI42Arc([[A]], [[B]])
   // CHECK:   arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
   // CHECK: }
   %mem = arc.memory <4 x i42, i2>
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
   arc.memory_write_port %mem, @IdI2AndI42Arc(%a, %b) clock %clock latency 1 : <4 x i42, i2>, i2, i42
-  // CHECK: [[A:%.+]] = arc.state_read %in_a
+  // CHECK: [[A:%.+]] = arc.ref.load %in_a
   // CHECK: [[TMP:%.+]] = arc.memory_read [[MEM]][[[A]]]
-  // CHECK: arc.state_write %out_c = [[TMP]]
+  // CHECK: arc.ref.store [[TMP]], %out_c
   hw.output %0 : i42
 }
 
@@ -282,19 +282,19 @@ hw.module @MemoryReadBeforeUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, 
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
   arc.memory_write_port %mem, @IdI2AndI42Arc(%a, %b) clock %clock latency 1 : <4 x i42, i2>, i2, i42
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[A:%.+]] = arc.state_read %in_a
+  // CHECK:   [[A:%.+]] = arc.ref.load %in_a
   // CHECK:   [[TMP1:%.+]] = arc.memory_read [[MEM]][[[A]]]
   // CHECK:   [[TMP2:%.+]] = arc.call @IdI42Arc([[TMP1]])
-  // CHECK:   arc.state_write [[Q0]] = [[TMP2]]
+  // CHECK:   arc.ref.store [[TMP2]], [[Q0]]
   %q0 = arc.state @IdI42Arc(%0) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
-  // CHECK:   [[A:%.+]] = arc.state_read %in_a
-  // CHECK:   [[B:%.+]] = arc.state_read %in_b
+  // CHECK:   [[A:%.+]] = arc.ref.load %in_a
+  // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI2AndI42Arc([[A]], [[B]])
   // CHECK:   arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
   %mem = arc.memory <4 x i42, i2>
   // CHECK: }
-  // CHECK: [[Q0_NEW:%.+]] = arc.state_read [[Q0]]
-  // CHECK: arc.state_write %out_c = [[Q0_NEW]]
+  // CHECK: [[Q0_NEW:%.+]] = arc.ref.load [[Q0]]
+  // CHECK: arc.ref.store [[Q0_NEW]], %out_c
   hw.output %q0 : i42
 }
 
@@ -306,20 +306,20 @@ hw.module @MemoryReadAfterUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, i
   // are used by an op.
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
   arc.memory_write_port %mem, @IdI2AndI42Arc(%a, %b) clock %clock latency 1 : <4 x i42, i2>, i2, i42
-  // CHECK: [[A:%.+]] = arc.state_read %in_a
+  // CHECK: [[A:%.+]] = arc.ref.load %in_a
   // CHECK: [[READ_OLD:%.+]] = arc.memory_read [[MEM]][[[A]]]
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[A:%.+]] = arc.state_read %in_a
-  // CHECK:   [[B:%.+]] = arc.state_read %in_b
+  // CHECK:   [[A:%.+]] = arc.ref.load %in_a
+  // CHECK:   [[B:%.+]] = arc.ref.load %in_b
   // CHECK:   [[TMP:%.+]]:2 = arc.call @IdI2AndI42Arc([[A]], [[B]])
   // CHECK:   arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
   %mem = arc.memory <4 x i42, i2>
   // CHECK:   [[TMP:%.+]] = arc.call @IdI42Arc([[READ_OLD]])
-  // CHECK:   arc.state_write [[Q0]] = [[TMP]]
+  // CHECK:   arc.ref.store [[TMP]], [[Q0]]
   %q0 = arc.state @IdI42Arc(%0) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
   // CHECK: }
-  // CHECK: [[Q0_NEW:%.+]] = arc.state_read [[Q0]]
-  // CHECK: arc.state_write %out_c = [[Q0_NEW]]
+  // CHECK: [[Q0_NEW:%.+]] = arc.ref.load [[Q0]]
+  // CHECK: arc.ref.store [[Q0_NEW]], %out_c
   hw.output %q0 : i42
 }
 
@@ -327,9 +327,9 @@ hw.module @MemoryReadAfterUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, i
 hw.module @MemoryEnable(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1) {
   // CHECK: [[MEM:%.+]] = arc.alloc_memory
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[A:%.+]] = arc.state_read %in_a
-  // CHECK:   [[B:%.+]] = arc.state_read %in_b
-  // CHECK:   [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:   [[A:%.+]] = arc.ref.load %in_a
+  // CHECK:   [[B:%.+]] = arc.ref.load %in_b
+  // CHECK:   [[EN:%.+]] = arc.ref.load %in_en
   // CHECK:   [[TMP:%.+]]:3 = arc.call @IdI2AndI42AndI1Arc([[A]], [[B]], [[EN]])
   // CHECK:   scf.if [[TMP]]#2 {
   // CHECK:     arc.memory_write [[MEM]][[[TMP]]#0], [[TMP]]#1
@@ -343,10 +343,10 @@ hw.module @MemoryEnable(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1
 hw.module @MemoryEnableAndMask(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1, in %mask: i42) {
   // CHECK: [[MEM:%.+]] = arc.alloc_memory
   // CHECK: scf.if {{%.+}} {
-  // CHECK:   [[A:%.+]] = arc.state_read %in_a
-  // CHECK:   [[B:%.+]] = arc.state_read %in_b
-  // CHECK:   [[EN:%.+]] = arc.state_read %in_en
-  // CHECK:   [[MASK:%.+]] = arc.state_read %in_mask
+  // CHECK:   [[A:%.+]] = arc.ref.load %in_a
+  // CHECK:   [[B:%.+]] = arc.ref.load %in_b
+  // CHECK:   [[EN:%.+]] = arc.ref.load %in_en
+  // CHECK:   [[MASK:%.+]] = arc.ref.load %in_mask
   // CHECK:   [[TMP:%.+]]:4 = arc.call @IdI2AndI42AndI1AndI42Arc([[A]], [[B]], [[EN]], [[MASK]])
   // CHECK:   scf.if [[TMP]]#2 {
   // CHECK:     [[ALL_ONES:%.+]] = hw.constant -1
@@ -426,9 +426,9 @@ hw.module @FromImmutableCast() {
   // CHECK: [[STORAGE:%.+]] = arc.alloc_state
   // CHECK: arc.initial {
   // CHECK:   [[TMP:%.+]] = func.call @RandomI42()
-  // CHECK:   arc.state_write [[STORAGE]] = [[TMP]]
+  // CHECK:   arc.ref.store [[TMP]], [[STORAGE]]
   // CHECK: }
-  // CHECK: [[TMP:%.+]] = arc.state_read [[STORAGE]]
+  // CHECK: [[TMP:%.+]] = arc.ref.load [[STORAGE]]
   // CHECK: func.call @ConsumeI42([[TMP]])
   func.call @ConsumeI42(%1) : (i42) -> ()
   %1 = seq.from_immutable %0 : (!seq.immutable<i42>) -> i42
@@ -442,7 +442,7 @@ hw.module @FromImmutableCast() {
 hw.module @Taps() {
   // CHECK: [[STORAGE:%.+]] = arc.alloc_state
   // CHECK: [[TMP:%.+]] = func.call @RandomI42()
-  // CHECK: arc.state_write [[STORAGE]] = [[TMP]]
+  // CHECK: arc.ref.store [[TMP]], [[STORAGE]]
   %0 = func.call @RandomI42() : () -> i42
   arc.tap %0 {names = ["myTap"]} : i42
 }
@@ -454,15 +454,15 @@ hw.module @StateInitializerUsesOtherState(in %clock: !seq.clock, in %a: i42, in 
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK:      arc.initial {
-  // CHECK-NEXT:   [[A:%.+]] = arc.state_read %in_a
-  // CHECK-NEXT:   arc.state_write [[Q0]] = [[A]]
-  // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read [[Q0]]
+  // CHECK-NEXT:   [[A:%.+]] = arc.ref.load %in_a
+  // CHECK-NEXT:   arc.ref.store [[A]], [[Q0]]
+  // CHECK-NEXT:   [[TMP1:%.+]] = arc.ref.load [[Q0]]
   // CHECK-NEXT:   [[TMP2:%.+]] = comb.xor [[TMP1]]
-  // CHECK-NEXT:   arc.state_write [[Q1]] = [[TMP2]]
-  // CHECK-NEXT:   [[TMP:%.+]] = arc.state_read [[Q1]]
-  // CHECK-NEXT:   arc.state_write [[Q2]] = [[TMP]]
-  // CHECK-NEXT:   [[TMP:%.+]] = arc.state_read %in_b
-  // CHECK-NEXT:   arc.state_write [[Q3]] = [[TMP]]
+  // CHECK-NEXT:   arc.ref.store [[TMP2]], [[Q1]]
+  // CHECK-NEXT:   [[TMP:%.+]] = arc.ref.load [[Q1]]
+  // CHECK-NEXT:   arc.ref.store [[TMP]], [[Q2]]
+  // CHECK-NEXT:   [[TMP:%.+]] = arc.ref.load %in_b
+  // CHECK-NEXT:   arc.ref.store [[TMP]], [[Q3]]
   // CHECK-NEXT: }
   arc.state @RandomI42AndI19Arc() clock %clock initial (%2, %b : i42, i19) latency 1 {names = ["q2", "q3"]} : () -> (i42, i19)
   %2 = arc.state @RandomI42Arc() clock %clock initial (%1 : i42) latency 1 {names = ["q1"]} : () -> i42
@@ -476,7 +476,7 @@ hw.module @StateInitializerUsesInitial(in %clock: !seq.clock) {
   // CHECK:      arc.initial {
   // CHECK-NEXT:   [[TMP1:%.+]] = hw.constant 9001
   // CHECK-NEXT:   [[TMP2:%.+]] = comb.xor [[TMP1]]
-  // CHECK-NEXT:   arc.state_write [[Q0]] = [[TMP2]]
+  // CHECK-NEXT:   arc.ref.store [[TMP2]], [[Q0]]
   // CHECK-NEXT: }
   %0 = seq.initial() {
     %4 = hw.constant 9001 : i42
@@ -554,10 +554,10 @@ hw.module @FinalWithControlFlow() {
 
 // CHECK-LABEL: arc.model @UnclockedDpiCall
 hw.module @UnclockedDpiCall(in %a: i42, out b: i42) {
-  // CHECK: [[TMP1:%.+]] = arc.state_read %in_a
+  // CHECK: [[TMP1:%.+]] = arc.ref.load %in_a
   // CHECK: [[TMP2:%.+]] = func.call @IdI42([[TMP1]])
   %0 = sim.func.dpi.call @IdI42(%a) : (i42) -> i42
-  // CHECK: arc.state_write %out_b = [[TMP2]]
+  // CHECK: arc.ref.store [[TMP2]], %out_b
   hw.output %0 : i42
 }
 
@@ -565,18 +565,18 @@ hw.module @UnclockedDpiCall(in %a: i42, out b: i42) {
 hw.module @ClockedDpiCall(in %clock: !seq.clock, in %a: i42, out b: i42) {
   // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
-  // CHECK: [[Q0_OLD:%.+]] = arc.state_read [[Q0]]
+  // CHECK: [[Q0_OLD:%.+]] = arc.ref.load [[Q0]]
   // CHECK:      scf.if {{%.+}} {
-  // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT:   [[TMP1:%.+]] = arc.ref.load %in_a
   // CHECK-NEXT:   [[TMP2:%.+]] = func.call @IdI42([[TMP1]])
-  // CHECK-NEXT:   arc.state_write [[Q0]] = [[TMP2]]
+  // CHECK-NEXT:   arc.ref.store [[TMP2]], [[Q0]]
   // CHECK-NEXT:   [[TMP3:%.+]] = func.call @IdI42([[Q0_OLD]])
-  // CHECK-NEXT:   arc.state_write [[Q1]] = [[TMP3]]
+  // CHECK-NEXT:   arc.ref.store [[TMP3]], [[Q1]]
   // CHECK-NEXT: }
   %0 = sim.func.dpi.call @IdI42(%a) clock %clock {names = ["q0"]} : (i42) -> i42
   %1 = sim.func.dpi.call @IdI42(%0) clock %clock {names = ["q1"]} : (i42) -> i42
-  // CHECK-NEXT: [[TMP:%.+]] = arc.state_read [[Q1]]
-  // CHECK-NEXT: arc.state_write %out_b = [[TMP]]
+  // CHECK-NEXT: [[TMP:%.+]] = arc.ref.load [[Q1]]
+  // CHECK-NEXT: arc.ref.store [[TMP]], %out_b
   hw.output %1 : i42
 }
 
@@ -588,9 +588,9 @@ hw.module @OpsWithRegions(in %clock: !seq.clock, in %a: i42, in %b: i1, out c: i
   } else {
     scf.yield %1 : i42
   }
-  // CHECK: [[A:%.+]] = arc.state_read %in_a
-  // CHECK: [[Q0_OLD:%.+]] = arc.state_read [[Q0]]
-  // CHECK: [[B:%.+]] = arc.state_read %in_b
+  // CHECK: [[A:%.+]] = arc.ref.load %in_a
+  // CHECK: [[Q0_OLD:%.+]] = arc.ref.load [[Q0]]
+  // CHECK: [[B:%.+]] = arc.ref.load %in_b
   // CHECK: [[IF_OLD:%.+]] = scf.if [[B]] -> (i42) {
   // CHECK:   scf.yield [[A]]
   // CHECK: } else {
@@ -598,18 +598,18 @@ hw.module @OpsWithRegions(in %clock: !seq.clock, in %a: i42, in %b: i1, out c: i
   // CHECK: }
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[TMP:%.+]] = arc.call @IdI42Arc([[IF_OLD]])
-  // CHECK:   arc.state_write [[Q0]] = [[TMP]]
+  // CHECK:   arc.ref.store [[TMP]], [[Q0]]
   // CHECK: }
   %1 = arc.state @IdI42Arc(%0) clock %clock latency 1 {names = ["q0"]} : (i42) -> i42
-  // CHECK: [[A:%.+]] = arc.state_read %in_a
-  // CHECK: [[Q0_NEW:%.+]] = arc.state_read [[Q0]]
-  // CHECK: [[B:%.+]] = arc.state_read %in_b
+  // CHECK: [[A:%.+]] = arc.ref.load %in_a
+  // CHECK: [[Q0_NEW:%.+]] = arc.ref.load [[Q0]]
+  // CHECK: [[B:%.+]] = arc.ref.load %in_b
   // CHECK: [[IF_NEW:%.+]] = scf.if [[B]] -> (i42) {
   // CHECK:   scf.yield [[A]]
   // CHECK: } else {
   // CHECK:   scf.yield [[Q0_NEW]]
   // CHECK: }
-  // CHECK: arc.state_write %out_c = [[IF_NEW]]
+  // CHECK: arc.ref.store [[IF_NEW]], %out_c
   hw.output %0 : i42
 }
 
@@ -617,10 +617,10 @@ hw.module @OpsWithRegions(in %clock: !seq.clock, in %a: i42, in %b: i1, out c: i
 hw.module @Triggered(in %clock: i1, in %a: i42) {
   // CHECK: [[IN_CLOCK:%.+]] = arc.root_input "clock"
   // CHECK: [[IN_A:%.+]] = arc.root_input "a"
-  // CHECK: [[A:%.+]] = arc.state_read [[IN_A]]
-  // CHECK: [[CLOCK:%.+]] = arc.state_read [[IN_CLOCK]]
-  // CHECK: [[OLD_CLOCK:%.+]] = arc.state_read
-  // CHECK: arc.state_write
+  // CHECK: [[A:%.+]] = arc.ref.load [[IN_A]]
+  // CHECK: [[CLOCK:%.+]] = arc.ref.load [[IN_CLOCK]]
+  // CHECK: [[OLD_CLOCK:%.+]] = arc.ref.load
+  // CHECK: arc.ref.store
   // CHECK: [[EDGE:%.+]] = comb.xor [[OLD_CLOCK]], [[CLOCK]]
   // CHECK: [[POSEDGE:%.+]] = comb.and [[EDGE]], [[CLOCK]]
   // CHECK: scf.if [[POSEDGE]] {
@@ -635,9 +635,9 @@ hw.module @Triggered(in %clock: i1, in %a: i42) {
 // CHECK-LABEL: arc.model @TriggeredCurrentTime
 hw.module @TriggeredCurrentTime(in %clock: i1) {
   // CHECK: [[IN_CLOCK:%.+]] = arc.root_input "clock"
-  // CHECK: [[CLOCK:%.+]] = arc.state_read [[IN_CLOCK]]
-  // CHECK: [[OLD_CLOCK:%.+]] = arc.state_read
-  // CHECK: arc.state_write
+  // CHECK: [[CLOCK:%.+]] = arc.ref.load [[IN_CLOCK]]
+  // CHECK: [[OLD_CLOCK:%.+]] = arc.ref.load
+  // CHECK: arc.ref.store
   // CHECK: [[EDGE:%.+]] = comb.xor [[OLD_CLOCK]], [[CLOCK]]
   // CHECK: [[POSEDGE:%.+]] = comb.and [[EDGE]], [[CLOCK]]
   // CHECK: scf.if [[POSEDGE]] {
@@ -756,7 +756,7 @@ hw.module @LLHDTimeOps(in %clock: !seq.clock, out t: i64) {
 
   // Write the output from Phase::New.
   // CHECK: [[TIME_OUT:%.+]] = llhd.time_to_int [[TIME_NEW]]
-  // CHECK: arc.state_write %out_t = [[TIME_OUT]]
+  // CHECK: arc.ref.store [[TIME_OUT]], %out_t
 
   hw.output %1 : i64
 }
@@ -768,17 +768,17 @@ hw.module @TestSimToArcTerminateSuccess(in %clock: !seq.clock, in %cond: i1) {
   // CHECK: %[[IN_COND:.*]] = arc.root_input "cond"
   // CHECK: %[[LAST_CLK_PTR:.*]] = arc.alloc_state
   
-  // CHECK: %[[CLK_VAL:.*]] = arc.state_read %[[IN_CLK]] : <!seq.clock>
+  // CHECK: %[[CLK_VAL:.*]] = arc.ref.load %[[IN_CLK]] : !arc.ref<!seq.clock, state>
   // CHECK: %[[CURR_CLK:.*]] = seq.from_clock %[[CLK_VAL]]
 
-  // CHECK: %[[LAST_CLK_VAL:.*]] = arc.state_read %[[LAST_CLK_PTR]] : <i1>
-  // CHECK: arc.state_write %[[LAST_CLK_PTR]] = %[[CURR_CLK]] : <i1>
+  // CHECK: %[[LAST_CLK_VAL:.*]] = arc.ref.load %[[LAST_CLK_PTR]] : !arc.ref<i1, state>
+  // CHECK: arc.ref.store %[[CURR_CLK]], %[[LAST_CLK_PTR]] : !arc.ref<i1, state>
 
   // CHECK: %[[EDGE_XOR:.*]] = comb.xor %[[LAST_CLK_VAL]], %[[CURR_CLK]] : i1
   // CHECK: %[[POSEDGE:.*]] = comb.and %[[EDGE_XOR]], %[[CURR_CLK]] : i1
 
   // CHECK: scf.if %[[POSEDGE]] {
-  // CHECK:   %[[COND_VAL:.*]] = arc.state_read %[[IN_COND]] : <i1>
+  // CHECK:   %[[COND_VAL:.*]] = arc.ref.load %[[IN_COND]] : !arc.ref<i1, state>
   // CHECK:   scf.if %[[COND_VAL]] {
   // CHECK:     arc.terminate %arg0, true
   // CHECK:   }
@@ -794,17 +794,17 @@ hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
   // CHECK: %[[IN_COND:.*]] = arc.root_input "cond"
   // CHECK: %[[LAST_CLK_PTR:.*]] = arc.alloc_state
   
-  // CHECK: %[[CLK_VAL:.*]] = arc.state_read %[[IN_CLK]] : <!seq.clock>
+  // CHECK: %[[CLK_VAL:.*]] = arc.ref.load %[[IN_CLK]] : !arc.ref<!seq.clock, state>
   // CHECK: %[[CURR_CLK:.*]] = seq.from_clock %[[CLK_VAL]]
 
-  // CHECK: %[[LAST_CLK_VAL:.*]] = arc.state_read %[[LAST_CLK_PTR]] : <i1>
-  // CHECK: arc.state_write %[[LAST_CLK_PTR]] = %[[CURR_CLK]] : <i1>
+  // CHECK: %[[LAST_CLK_VAL:.*]] = arc.ref.load %[[LAST_CLK_PTR]] : !arc.ref<i1, state>
+  // CHECK: arc.ref.store %[[CURR_CLK]], %[[LAST_CLK_PTR]] : !arc.ref<i1, state>
 
   // CHECK: %[[EDGE_XOR:.*]] = comb.xor %[[LAST_CLK_VAL]], %[[CURR_CLK]] : i1
   // CHECK: %[[POSEDGE:.*]] = comb.and %[[EDGE_XOR]], %[[CURR_CLK]] : i1
 
   // CHECK: scf.if %[[POSEDGE]] {
-  // CHECK:   %[[COND_VAL:.*]] = arc.state_read %[[IN_COND]] : <i1>
+  // CHECK:   %[[COND_VAL:.*]] = arc.ref.load %[[IN_COND]] : !arc.ref<i1, state>
   // CHECK:   scf.if %[[COND_VAL]] {
   // CHECK:     arc.terminate %arg0, false
   // CHECK:   }
@@ -815,61 +815,61 @@ hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
 
 // CHECK-LABEL: arc.model @CoroutineSensitiveInstance
 hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
-  // CHECK-DAG: [[PC:%.+]] = arc.alloc_state : !arc.state<!arc.coroutine_pc<@DummyCoroutine>>
-  // CHECK-DAG: [[STATE:%.+]] = arc.alloc_state : !arc.state<!arc.coroutine_state<@DummyCoroutine>>
-  // CHECK-DAG: [[WAKEUP:%.+]] = arc.alloc_state : !arc.state<i64>
-  // CHECK-DAG: [[RESULT:%.+]] = arc.alloc_state : !arc.state<i42>
-  // CHECK-DAG: [[MASK:%.+]] = arc.alloc_state : !arc.state<i1>
-  // CHECK-DAG: [[PREV:%.+]] = arc.alloc_state : !arc.state<i42>
+  // CHECK-DAG: [[PC:%.+]] = arc.alloc_state : !arc.ref<!arc.coroutine_pc<@DummyCoroutine>, state>
+  // CHECK-DAG: [[STATE:%.+]] = arc.alloc_state : !arc.ref<!arc.coroutine_state<@DummyCoroutine>, state>
+  // CHECK-DAG: [[WAKEUP:%.+]] = arc.alloc_state : !arc.ref<i64, state>
+  // CHECK-DAG: [[RESULT:%.+]] = arc.alloc_state : !arc.ref<i42, state>
+  // CHECK-DAG: [[MASK:%.+]] = arc.alloc_state : !arc.ref<i1, state>
+  // CHECK-DAG: [[PREV:%.+]] = arc.alloc_state : !arc.ref<i42, state>
 
-  // CHECK: [[ARG:%.+]] = arc.state_read %in_in : <i42>
-  // CHECK: [[MASKVAL:%.+]] = arc.state_read [[MASK]] : <i1>
-  // CHECK: [[PREVVAL:%.+]] = arc.state_read [[PREV]] : <i42>
-  // CHECK: arc.state_write [[PREV]] = [[ARG]] : <i42>
+  // CHECK: [[ARG:%.+]] = arc.ref.load %in_in : !arc.ref<i42, state>
+  // CHECK: [[MASKVAL:%.+]] = arc.ref.load [[MASK]] : !arc.ref<i1, state>
+  // CHECK: [[PREVVAL:%.+]] = arc.ref.load [[PREV]] : !arc.ref<i42, state>
+  // CHECK: arc.ref.store [[ARG]], [[PREV]] : !arc.ref<i42, state>
   // CHECK: [[CHANGED:%.+]] = comb.icmp ne [[ARG]], [[PREVVAL]] : i42
   // CHECK: [[BIT:%.+]] = comb.extract [[MASKVAL]] from 0 : (i1) -> i1
   // CHECK: [[MASKED:%.+]] = comb.and [[CHANGED]], [[BIT]] : i1
   // CHECK: [[ANYCHANGE:%.+]] = comb.or {{%.+}}, [[MASKED]] : i1
   // CHECK: [[NOW:%.+]] = arc.current_time %arg0
-  // CHECK: [[WK:%.+]] = arc.state_read [[WAKEUP]] : <i64>
+  // CHECK: [[WK:%.+]] = arc.ref.load [[WAKEUP]] : !arc.ref<i64, state>
   // CHECK: [[TIMEREADY:%.+]] = comb.icmp uge [[NOW]], [[WK]] : i64
   // CHECK: [[READY:%.+]] = comb.or [[TIMEREADY]], [[ANYCHANGE]] : i1
   // CHECK: scf.if [[READY]] {
-  // CHECK:   [[OLDSTATE:%.+]] = arc.state_read [[STATE]] : <!arc.coroutine_state<@DummyCoroutine>>
-  // CHECK:   [[OLDPC:%.+]] = arc.state_read [[PC]] : <!arc.coroutine_pc<@DummyCoroutine>>
+  // CHECK:   [[OLDSTATE:%.+]] = arc.ref.load [[STATE]] : !arc.ref<!arc.coroutine_state<@DummyCoroutine>, state>
+  // CHECK:   [[OLDPC:%.+]] = arc.ref.load [[PC]] : !arc.ref<!arc.coroutine_pc<@DummyCoroutine>, state>
   // CHECK:   [[RS:%.+]], [[RPC:%.+]], [[RES:%.+]]:3 = arc.coroutine.call @DummyCoroutine([[OLDSTATE]], [[OLDPC]], [[ARG]])
   // CHECK:   [[ISHALT:%.+]] = arc.coroutine.pc_is_halt [[RPC]]
   // CHECK:   [[ISRET:%.+]] = arc.coroutine.pc_is_return [[RPC]]
   // CHECK:   [[DONE:%.+]] = comb.or [[ISHALT]], [[ISRET]] : i1
   // CHECK:   [[NEVER:%.+]] = hw.constant -1 : i64
   // CHECK:   [[WKEFF:%.+]] = comb.mux [[DONE]], [[NEVER]], [[RES]]#2 : i64
-  // CHECK:   arc.state_write [[STATE]] = [[RS]] : <!arc.coroutine_state<@DummyCoroutine>>
-  // CHECK:   arc.state_write [[PC]] = [[RPC]] : <!arc.coroutine_pc<@DummyCoroutine>>
-  // CHECK:   arc.state_write [[WAKEUP]] = [[WKEFF]] : <i64>
-  // CHECK:   arc.state_write [[MASK]] = [[RES]]#1 : <i1>
-  // CHECK:   arc.state_write [[RESULT]] = [[RES]]#0 : <i42>
+  // CHECK:   arc.ref.store [[RS]], [[STATE]] : !arc.ref<!arc.coroutine_state<@DummyCoroutine>, state>
+  // CHECK:   arc.ref.store [[RPC]], [[PC]] : !arc.ref<!arc.coroutine_pc<@DummyCoroutine>, state>
+  // CHECK:   arc.ref.store [[WKEFF]], [[WAKEUP]] : !arc.ref<i64, state>
+  // CHECK:   arc.ref.store [[RES]]#1, [[MASK]] : !arc.ref<i1, state>
+  // CHECK:   arc.ref.store [[RES]]#0, [[RESULT]] : !arc.ref<i42, state>
   // CHECK: }
 
-  // CHECK: [[CUR:%.+]] = arc.state_read [[WAKEUP]] : <i64>
+  // CHECK: [[CUR:%.+]] = arc.ref.load [[WAKEUP]] : !arc.ref<i64, state>
   // CHECK: [[NEXT:%.+]] = arc.get_next_wakeup %arg0
   // CHECK: [[MIN:%.+]] = arith.minui [[CUR]], [[NEXT]] : i64
   // CHECK: arc.set_next_wakeup %arg0, [[MIN]]
   %0 = arc.coroutine.instance @DummyCoroutine(%in) sensitive [true] : (i42) -> i42
 
-  // CHECK: [[OUT:%.+]] = arc.state_read [[RESULT]] : <i42>
+  // CHECK: [[OUT:%.+]] = arc.ref.load [[RESULT]] : !arc.ref<i42, state>
   // CHECK: func.call @ConsumeI42([[OUT]])
   func.call @ConsumeI42(%0) : (i42) -> ()
 
-  // CHECK: [[OUT2:%.+]] = arc.state_read [[RESULT]] : <i42>
-  // CHECK: arc.state_write %out_o = [[OUT2]] : <i42>
+  // CHECK: [[OUT2:%.+]] = arc.ref.load [[RESULT]] : !arc.ref<i42, state>
+  // CHECK: arc.ref.store [[OUT2]], %out_o : !arc.ref<i42, state>
   hw.output %0 : i42
 }
 
 // CHECK-LABEL: arc.model @CoroutineInsensitiveInstance
 hw.module @CoroutineInsensitiveInstance(in %in: i42, out o: i42) {
   // Allocate i42 result but not previous value
-  // CHECK:     arc.alloc_state : !arc.state<i42>
-  // CHECK-NOT: arc.alloc_state : !arc.state<i42>
+  // CHECK:     arc.alloc_state : !arc.ref<i42, state>
+  // CHECK-NOT: arc.alloc_state : !arc.ref<i42, state>
 
   // CHECK: [[FALSE:%.+]] = hw.constant false
   // CHECK: [[READY:%.+]] = comb.or %{{.+}}, [[FALSE]] : i1
@@ -903,18 +903,18 @@ hw.module @BasicSignals(in %a : i8, in %en : i1, out o : i8, out p : i8) {
   // CHECK:      [[T:%.+]] = arc.alloc_state
   // CHECK:      arc.initial {
   // CHECK-NEXT:   [[C0:%.+]] = hw.constant 0 : i8
-  // CHECK-NEXT:   arc.state_write [[S]] = [[C0]]
-  // CHECK:      [[A:%.+]] = arc.state_read %in_a
-  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
-  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
-  // CHECK:      [[EN:%.+]] = arc.state_read %in_en
+  // CHECK-NEXT:   arc.ref.store [[C0]], [[S]]
+  // CHECK:      [[A:%.+]] = arc.ref.load %in_a
+  // CHECK-NEXT: arc.ref.store [[A]], [[S]]
+  // CHECK:      [[X:%.+]] = arc.ref.load [[S]]
+  // CHECK:      [[EN:%.+]] = arc.ref.load %in_en
   // CHECK-NEXT: scf.if [[EN]] {
-  // CHECK-NEXT:   arc.state_write [[T]] = [[X]]
+  // CHECK-NEXT:   arc.ref.store [[X]], [[T]]
   // CHECK-NEXT: }
-  // CHECK:      [[X2:%.+]] = arc.state_read [[S]]
-  // CHECK:      [[Y:%.+]] = arc.state_read [[T]]
-  // CHECK:      arc.state_write %out_o = [[X2]]
-  // CHECK:      arc.state_write %out_p = [[Y]]
+  // CHECK:      [[X2:%.+]] = arc.ref.load [[S]]
+  // CHECK:      [[Y:%.+]] = arc.ref.load [[T]]
+  // CHECK:      arc.ref.store [[X2]], %out_o
+  // CHECK:      arc.ref.store [[Y]], %out_p
 }
 
 // A probe ordered before an assign in the source still reads the value after
@@ -927,10 +927,10 @@ hw.module @ProbeBeforeAssign(in %a : i8, out o : i8) {
   llhd.assign %s, %a : i8
   hw.output %x : i8
   // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
-  // CHECK:      [[A:%.+]] = arc.state_read %in_a
-  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
-  // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
-  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+  // CHECK:      [[A:%.+]] = arc.ref.load %in_a
+  // CHECK-NEXT: arc.ref.store [[A]], [[S]]
+  // CHECK-NEXT: [[X:%.+]] = arc.ref.load [[S]]
+  // CHECK-NEXT: arc.ref.store [[X]], %out_o
 }
 
 // Every probe depends on all assigns, including conditional ones, but probes
@@ -945,17 +945,17 @@ hw.module @TwoAssignsTwoProbes(in %a : i8, in %b : i8, in %en : i1, out o : i8, 
   %y = llhd.prb %s : i8
   hw.output %x, %y : i8, i8
   // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
-  // CHECK:      [[A:%.+]] = arc.state_read %in_a
-  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
-  // CHECK-DAG:  [[B:%.+]] = arc.state_read %in_b
-  // CHECK-DAG:  [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:      [[A:%.+]] = arc.ref.load %in_a
+  // CHECK-NEXT: arc.ref.store [[A]], [[S]]
+  // CHECK-DAG:  [[B:%.+]] = arc.ref.load %in_b
+  // CHECK-DAG:  [[EN:%.+]] = arc.ref.load %in_en
   // CHECK:      scf.if [[EN]] {
-  // CHECK-NEXT:   arc.state_write [[S]] = [[B]]
+  // CHECK-NEXT:   arc.ref.store [[B]], [[S]]
   // CHECK-NEXT: }
-  // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
-  // CHECK-NEXT: [[Y:%.+]] = arc.state_read [[S]]
-  // CHECK-NEXT: arc.state_write %out_o = [[X]]
-  // CHECK-NEXT: arc.state_write %out_p = [[Y]]
+  // CHECK-NEXT: [[X:%.+]] = arc.ref.load [[S]]
+  // CHECK-NEXT: [[Y:%.+]] = arc.ref.load [[S]]
+  // CHECK-NEXT: arc.ref.store [[X]], %out_o
+  // CHECK-NEXT: arc.ref.store [[Y]], %out_p
 }
 
 // A signal that is only probed has no assigns to wait for.
@@ -966,8 +966,8 @@ hw.module @ProbeOnlyNoAssign(out o : i8) {
   %x = llhd.prb %s : i8
   hw.output %x : i8
   // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
-  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
-  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+  // CHECK:      [[X:%.+]] = arc.ref.load [[S]]
+  // CHECK-NEXT: arc.ref.store [[X]], %out_o
 }
 
 // The value computation feeding an assign is lowered before the assign, which
@@ -982,13 +982,13 @@ hw.module @AssignComputedValue(in %a : i8, in %b : i8, out o : i8) {
   %r = comb.xor %x, %a : i8
   hw.output %r : i8
   // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
-  // CHECK:      [[A:%.+]] = arc.state_read %in_a
-  // CHECK:      [[B:%.+]] = arc.state_read %in_b
+  // CHECK:      [[A:%.+]] = arc.ref.load %in_a
+  // CHECK:      [[B:%.+]] = arc.ref.load %in_b
   // CHECK:      [[SUM:%.+]] = comb.add [[A]], [[B]]
-  // CHECK-NEXT: arc.state_write [[S]] = [[SUM]]
-  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.ref.store [[SUM]], [[S]]
+  // CHECK:      [[X:%.+]] = arc.ref.load [[S]]
   // CHECK:      [[R:%.+]] = comb.xor [[X]],
-  // CHECK-NEXT: arc.state_write %out_o = [[R]]
+  // CHECK-NEXT: arc.ref.store [[R]], %out_o
 }
 
 // A signal's initial value that needs computing is lowered inside the initial
@@ -1006,8 +1006,8 @@ hw.module @SignalComputedInit(out o : i8) {
   // CHECK-NEXT:   [[C1:%.+]] = hw.constant 1 : i8
   // CHECK-NEXT:   [[C2:%.+]] = hw.constant 2 : i8
   // CHECK-NEXT:   [[INIT:%.+]] = comb.add [[C1]], [[C2]]
-  // CHECK-NEXT:   arc.state_write [[S]] = [[INIT]]
+  // CHECK-NEXT:   arc.ref.store [[INIT]], [[S]]
   // CHECK-NEXT: }
-  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
-  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+  // CHECK:      [[X:%.+]] = arc.ref.load [[S]]
+  // CHECK-NEXT: arc.ref.store [[X]], %out_o
 }

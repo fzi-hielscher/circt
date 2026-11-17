@@ -213,38 +213,6 @@ LogicalResult StateOp::verify() {
 }
 
 //===----------------------------------------------------------------------===//
-// StateWriteOp
-//===----------------------------------------------------------------------===//
-
-LogicalResult
-StateWriteOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  if (!getTraceTapModel().has_value())
-    return success();
-
-  auto modelOp = symbolTable.lookupNearestSymbolFrom<ModelOp>(
-      getOperation(), getTraceTapModelAttr());
-  if (!modelOp)
-    return emitOpError() << "`" << getTraceTapModelAttr()
-                         << "` does not reference a valid `arc.model`";
-  if (!modelOp.getTraceTaps())
-    return emitOpError() << "referenced model has no trace metadata";
-  if (modelOp.getTraceTapsAttr().size() <= *getTraceTapIndex())
-    return emitOpError() << "tap index exceeds model's tap array";
-  auto tapAttr =
-      cast<TraceTapAttr>(modelOp.getTraceTapsAttr()[*getTraceTapIndex()]);
-  if (tapAttr.getSigType().getValue() != getValue().getType())
-    return emitOpError() << "incorrect signal type in referenced tap attribute";
-
-  return success();
-}
-
-LogicalResult StateWriteOp::verify() {
-  if (getTraceTapIndex().has_value() == getTraceTapModel().has_value())
-    return success();
-  return emitOpError() << "must specify both a trace tap model and index";
-}
-
-//===----------------------------------------------------------------------===//
 // CallOp
 //===----------------------------------------------------------------------===//
 
@@ -882,6 +850,26 @@ LogicalResult ExecuteOp::verifyRegions() {
 }
 
 //===----------------------------------------------------------------------===//
+// Reference Helpers
+//===----------------------------------------------------------------------===//
+
+Value circt::arc::getRefRoot(Value ref) {
+  while (auto *op = ref.getDefiningOp()) {
+    if (auto element = dyn_cast<RefArrayElementOp>(op))
+      ref = element.getInput();
+    else if (auto slice = dyn_cast<RefArraySliceOp>(op))
+      ref = slice.getInput();
+    else if (auto field = dyn_cast<RefFieldOp>(op))
+      ref = field.getInput();
+    else if (auto cast = dyn_cast<RefKindCastOp>(op))
+      ref = cast.getInput();
+    else
+      break;
+  }
+  return ref;
+}
+
+//===----------------------------------------------------------------------===//
 // RefAllocOp
 //===----------------------------------------------------------------------===//
 
@@ -954,7 +942,30 @@ OpFoldResult RefKindCastOp::fold(FoldAdaptor adaptor) {
 // RefStoreOp
 //===----------------------------------------------------------------------===//
 
+LogicalResult RefStoreOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  if (!getTraceTapModel().has_value())
+    return success();
+
+  auto modelOp = symbolTable.lookupNearestSymbolFrom<ModelOp>(
+      getOperation(), getTraceTapModelAttr());
+  if (!modelOp)
+    return emitOpError() << "`" << getTraceTapModelAttr()
+                         << "` does not reference a valid `arc.model`";
+  if (!modelOp.getTraceTaps())
+    return emitOpError() << "referenced model has no trace metadata";
+  if (modelOp.getTraceTapsAttr().size() <= *getTraceTapIndex())
+    return emitOpError() << "tap index exceeds model's tap array";
+  auto tapAttr =
+      cast<TraceTapAttr>(modelOp.getTraceTapsAttr()[*getTraceTapIndex()]);
+  if (tapAttr.getSigType().getValue() != getValue().getType())
+    return emitOpError() << "incorrect signal type in referenced tap attribute";
+
+  return success();
+}
+
 LogicalResult RefStoreOp::verify() {
+  if (getTraceTapIndex().has_value() != getTraceTapModel().has_value())
+    return emitOpError() << "must specify both a trace tap model and index";
   if (!getRef().getType().isWritable())
     return emitOpError("cannot write through a ")
            << stringifyRefKind(getRef().getType().getKind()) << " reference";

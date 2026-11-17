@@ -20,16 +20,6 @@ using namespace mlir::python::nanobind_adaptors;
 void circt::python::populateDialectArcSubmodule(nb::module_ &m) {
   m.doc() = "Arc dialect Python native extension";
 
-  mlir_type_subclass(m, "StateType", arcTypeIsAState)
-      .def_classmethod(
-          "get",
-          [](nb::object cls, MlirType innerType) {
-            return cls(arcStateTypeGet(innerType));
-          },
-          nb::arg("cls"), nb::arg("inner_type"))
-      .def_property_readonly(
-          "type", [](MlirType self) { return arcStateTypeGetType(self); });
-
   mlir_type_subclass(m, "MemoryType", arcTypeIsAMemory)
       .def_classmethod(
           "get",

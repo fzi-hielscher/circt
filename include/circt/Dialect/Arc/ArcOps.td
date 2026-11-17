@@ -468,7 +468,7 @@ def AllocStateOp : ArcOp<"alloc_state", [MemoryEffects<[MemAlloc]>]> {
     the `arc-allocate-state` pass.
   }];
   let arguments = (ins UnitAttr:$tap);
-  let results = (outs StateType:$state);
+  let results = (outs StateRefType:$state);
   let assemblyFormat = [{
     (`tap` $tap^)? attr-dict `:` qualified(type($state))
   }];
@@ -487,7 +487,7 @@ def RootInputOp : ArcOp<"root_input", [
 ]> {
   let summary = "A root input";
   let arguments = (ins StrAttr:$name);
-  let results = (outs StateType:$state);
+  let results = (outs StateRefType:$state);
   let assemblyFormat = [{
     $name attr-dict `:` qualified(type($state))
   }];
@@ -498,7 +498,7 @@ def RootOutputOp : ArcOp<"root_output", [
 ]> {
   let summary = "A root output";
   let arguments = (ins StrAttr:$name);
-  let results = (outs StateType:$state);
+  let results = (outs StateRefType:$state);
   let assemblyFormat = [{
     $name attr-dict `:` qualified(type($state))
   }];
@@ -508,7 +508,7 @@ def RootOutputOp : ArcOp<"root_output", [
 // Storage Access
 //===----------------------------------------------------------------------===//
 
-def AllocatableType : AnyTypeOf<[StateType, MemoryType]>;
+def AllocatableType : AnyTypeOf<[StateRefType, MemoryType]>;
 
 def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
   let summary = "Access an allocated state or memory";
@@ -526,47 +526,6 @@ def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
 //===----------------------------------------------------------------------===//
 // State Read/Write
 //===----------------------------------------------------------------------===//
-
-class StateAndValueTypesMatch<string state, string value> : TypesMatchWith<
-  "state and value types must match", state, value,
-  "llvm::cast<StateType>($_self).getType()">;
-
-def StateReadOp : ArcOp<"state_read", [
-  MemoryEffects<[MemRead]>,
-  StateAndValueTypesMatch<"state", "value">,
-]> {
-  let summary = "Read a state's value";
-  let arguments = (ins StateType:$state);
-  let results = (outs AnyType:$value);
-  let assemblyFormat = [{
-    $state attr-dict `:` type($state)
-  }];
-}
-
-def StateWriteOp : ArcOp<"state_write", [
-  MemoryEffects<[MemWrite]>,
-  StateAndValueTypesMatch<"state", "value">,
-  DeclareOpInterfaceMethods<SymbolUserOpInterface>
-]> {
-  let summary = "Update a state's value";
-  let arguments = (ins
-    StateType:$state,
-    AnyType:$value,
-    OptionalAttr<FlatSymbolRefAttr>:$traceTapModel,
-    OptionalAttr<UI64Attr>:$traceTapIndex);
-  let assemblyFormat = [{
-    $state `=` $value
-    (`tap` $traceTapModel`[`$traceTapIndex^`]` )? attr-dict `:` type($state)
-  }];
-  let hasVerifier = true;
-  let builders = [
-    OpBuilder<(ins  "mlir::Value":$state,
-                    "mlir::Value":$value), [{
-      build($_builder, $_state, state, value,
-              mlir::FlatSymbolRefAttr{}, mlir::IntegerAttr{});
-    }]>
-  ];
-}
 
 def CurrentTimeOp : ArcOp<"current_time", [
   MemoryEffects<[MemRead]>
@@ -1444,23 +1403,6 @@ def RefAllocOp : ArcOp<"ref.alloc"> {
   let hasVerifier = 1;
 }
 
-def RefFromStateOp : ArcOp<"ref.from_state", [
-  Pure,
-  TypesMatchWith<"result references the state's value type",
-                 "state", "result",
-                 "RefType::get(cast<StateType>($_self).getType(), "
-                 "RefKind::State)">
-]> {
-  let summary = "view a state as a reference";
-  let description = [{
-    Returns a reference to the value held in a state. Reads and writes through
-    the reference access the state directly.
-  }];
-  let arguments = (ins StateType:$state);
-  let results = (outs RefType:$result);
-  let assemblyFormat = "$state attr-dict `:` qualified(type($state))";
-}
-
 def RefArrayElementOp : ArcOp<"ref.array_element", [
   Pure,
   TypesMatchWith<"result references the array's element type",
@@ -1550,12 +1492,32 @@ def RefLoadOp : ArcOp<"ref.load", [
 
 def RefStoreOp : ArcOp<"ref.store", [
   TypesMatchWith<"value type matches the referenced type",
-                 "ref", "value", "cast<RefType>($_self).getType()">
+                 "ref", "value", "cast<RefType>($_self).getType()">,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
 ]> {
   let summary = "store a value to memory";
-  let arguments = (ins AnyType:$value, Arg<RefType, "", [MemWrite]>:$ref);
-  let assemblyFormat = "$value `,` $ref attr-dict `:` qualified(type($ref))";
+  let description = [{
+    Stores a value into the referenced memory. Stores to states may carry a
+    trace tap, identified by the model and the index into the model's trace
+    taps, which causes the stored value to be recorded by trace
+    instrumentation.
+  }];
+  let arguments = (ins
+    AnyType:$value,
+    Arg<RefType, "", [MemWrite]>:$ref,
+    OptionalAttr<FlatSymbolRefAttr>:$traceTapModel,
+    OptionalAttr<UI64Attr>:$traceTapIndex);
+  let assemblyFormat = [{
+    $value `,` $ref (`tap` $traceTapModel`[`$traceTapIndex^`]` )? attr-dict
+    `:` qualified(type($ref))
+  }];
   let hasVerifier = 1;
+  let builders = [
+    OpBuilder<(ins "mlir::Value":$value, "mlir::Value":$ref), [{
+      build($_builder, $_state, value, ref, mlir::FlatSymbolRefAttr{},
+            mlir::IntegerAttr{});
+    }]>
+  ];
 }
 
 def RefCopyOp : ArcOp<"ref.copy"> {

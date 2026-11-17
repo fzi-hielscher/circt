@@ -289,16 +289,16 @@ void RemoveI0TypesPass::runOnOperation() {
         return converter.convertType(type.getCanonicalType(), types);
       });
   converter.addConversion(
-      [&converter](arc::StateType type, SmallVectorImpl<Type> &types) {
+      [&converter](arc::RefType type, SmallVectorImpl<Type> &types) {
         SmallVector<Type> innerTypes;
         if (failed(converter.convertType(type.getType(), innerTypes)))
           return failure();
-        // A state of an i0 type holds no data. Remove the state type as well so
-        // that the ops allocating, reading, or writing it are erased.
+        // A reference to an i0 type holds no data. Remove the reference type as
+        // well so that the ops allocating, reading, or writing it are erased.
         if (innerTypes.empty())
           return success();
         assert(innerTypes.size() == 1);
-        types.push_back(arc::StateType::get(innerTypes[0]));
+        types.push_back(type.withType(innerTypes[0]));
         return success();
       });
 
