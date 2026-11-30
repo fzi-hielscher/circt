@@ -18,10 +18,12 @@ func.func @test_func_result(%a: !hw.array<2xi32>) -> !hw.array<2xi32> {
   return %a : !hw.array<2xi32>
 }
 
-// The callee fills in the caller's sret buffer directly.
+// The caller allocates a buffer for the callee to return the array in.
 // CHECK-LABEL: func.func @test_func_call
 // CHECK-SAME: (%[[ARG0:.*]]: !arc.ref<!hw.array<2xi32>, local>, %[[ARG1:.*]]: !arc.ref<!hw.array<2xi32>, local>) -> !arc.ref<!hw.array<2xi32>, local>
-// CHECK-NEXT: call @test_func_result(%[[ARG0]], %[[ARG1]]) : (!arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>) -> !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[CALL:.*]] = call @test_func_result(%[[BUF]], %[[ARG1]]) : (!arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>) -> !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[CALL]]
 // CHECK-NEXT: return %[[ARG0]] : !arc.ref<!hw.array<2xi32>, local>
 func.func @test_func_call(%a: !hw.array<2xi32>) -> !hw.array<2xi32> {
   %0 = func.call @test_func_result(%a) : (!hw.array<2xi32>) -> !hw.array<2xi32>
@@ -31,7 +33,9 @@ func.func @test_func_call(%a: !hw.array<2xi32>) -> !hw.array<2xi32> {
 // CHECK-LABEL: func.func @test_aggregate_constant
 // CHECK-SAME: (%[[ARG0:.*]]: !arc.ref<!hw.array<2xi32>, local>) -> !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: %[[GLOBAL:.*]] = arc.ref.get_global @[[CONST]] : !arc.ref<!hw.array<2xi32>, readonly>
-// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[GLOBAL]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, readonly>
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.copy %[[BUF]], %[[GLOBAL]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, readonly>
+// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[BUF]]
 // CHECK-NEXT: return %[[ARG0]] : !arc.ref<!hw.array<2xi32>, local>
 func.func @test_aggregate_constant() -> !hw.array<2xi32> {
   %0 = hw.aggregate_constant [0 : i32, 1 : i32] : !hw.array<2xi32>
@@ -56,14 +60,15 @@ func.func @test_array_get(%a: !hw.array<2xi32>, %b: i1) -> i32 {
   return %0 : i32
 }
 
-// The input is copied before injecting, since it is still live. The copy is
-// folded into the sret buffer.
+// The input is copied before injecting, since it may still be used.
 // CHECK-LABEL: func.func @test_array_inject
 // CHECK-SAME: (%[[ARG0:.*]]: !arc.ref<!hw.array<2xi32>, local>, %[[ARG1:.*]]: !arc.ref<!hw.array<2xi32>, local>, %[[ARG2:.*]]: i1, %[[ARG3:.*]]: i32) -> !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: %[[IDX:.*]] = arith.index_castui %[[ARG2]] : i1 to index
-// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[ARG1]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>
-// CHECK-NEXT: %[[ELEM:.*]] = arc.ref.array_element %[[ARG0]][%[[IDX]]] : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.copy %[[BUF]], %[[ARG1]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[ELEM:.*]] = arc.ref.array_element %[[BUF]][%[[IDX]]] : !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: arc.ref.store %[[ARG3]], %[[ELEM]] : !arc.ref<i32, local>
+// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[BUF]]
 // CHECK-NEXT: return %[[ARG0]] : !arc.ref<!hw.array<2xi32>, local>
 func.func @test_array_inject(%a: !hw.array<2xi32>, %b: i1, %c: i32) -> !hw.array<2xi32> {
   %0 = hw.array_inject %a[%b], %c : !hw.array<2xi32>, i1
@@ -83,12 +88,14 @@ func.func @test_array_slice(%a: !hw.array<4xi32>, %b: i2) -> !hw.array<2xi32> {
 
 // CHECK-LABEL: func.func @test_array_concat
 // CHECK-SAME: (%[[ARG0:.*]]: !arc.ref<!hw.array<4xi32>, local>, %[[ARG1:.*]]: !arc.ref<!hw.array<2xi32>, local>, %[[ARG2:.*]]: !arc.ref<!hw.array<2xi32>, local>) -> !arc.ref<!hw.array<4xi32>, local>
-// CHECK-NEXT: %[[C0:.*]] = arith.constant 0 : index
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<4xi32>, local>
 // CHECK-NEXT: %[[C2:.*]] = arith.constant 2 : index
-// CHECK-NEXT: %[[S2:.*]] = arc.ref.array_slice %[[ARG0]][%[[C2]]] : !arc.ref<!hw.array<4xi32>, local> -> !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[S2:.*]] = arc.ref.array_slice %[[BUF]][%[[C2]]] : !arc.ref<!hw.array<4xi32>, local> -> !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: arc.ref.copy %[[S2]], %[[ARG1]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>
-// CHECK-NEXT: %[[S0:.*]] = arc.ref.array_slice %[[ARG0]][%[[C0]]] : !arc.ref<!hw.array<4xi32>, local> -> !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[C0:.*]] = arith.constant 0 : index
+// CHECK-NEXT: %[[S0:.*]] = arc.ref.array_slice %[[BUF]][%[[C0]]] : !arc.ref<!hw.array<4xi32>, local> -> !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: arc.ref.copy %[[S0]], %[[ARG2]] : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[BUF]]
 // CHECK-NEXT: return %[[ARG0]] : !arc.ref<!hw.array<4xi32>, local>
 func.func @test_array_concat(%a: !hw.array<2xi32>, %b: !hw.array<2xi32>) -> !hw.array<4xi32> {
   %0 = hw.array_concat %a, %b : !hw.array<2xi32>, !hw.array<2xi32>
@@ -98,12 +105,14 @@ func.func @test_array_concat(%a: !hw.array<2xi32>, %b: !hw.array<2xi32>) -> !hw.
 // Elements are listed from the highest to the lowest index.
 // CHECK-LABEL: func.func @test_array_create
 // CHECK-SAME: (%[[ARG0:.*]]: !arc.ref<!hw.array<2xi32>, local>, %[[ARG1:.*]]: i32, %[[ARG2:.*]]: i32) -> !arc.ref<!hw.array<2xi32>, local>
-// CHECK-NEXT: %[[C0:.*]] = arith.constant 0 : index
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: %[[C1:.*]] = arith.constant 1 : index
-// CHECK-NEXT: %[[E1:.*]] = arc.ref.array_element %[[ARG0]][%[[C1]]] : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[E1:.*]] = arc.ref.array_element %[[BUF]][%[[C1]]] : !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: arc.ref.store %[[ARG1]], %[[E1]] : !arc.ref<i32, local>
-// CHECK-NEXT: %[[E0:.*]] = arc.ref.array_element %[[ARG0]][%[[C0]]] : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[C0:.*]] = arith.constant 0 : index
+// CHECK-NEXT: %[[E0:.*]] = arc.ref.array_element %[[BUF]][%[[C0]]] : !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: arc.ref.store %[[ARG2]], %[[E0]] : !arc.ref<i32, local>
+// CHECK-NEXT: arc.ref.copy %[[ARG0]], %[[BUF]]
 // CHECK-NEXT: return %[[ARG0]] : !arc.ref<!hw.array<2xi32>, local>
 func.func @test_array_create(%a: i32, %b: i32) -> !hw.array<2xi32> {
   %0 = hw.array_create %a, %b : i32
@@ -138,9 +147,11 @@ func.func @test_alloc_state(%arg0: !arc.context) -> !arc.ref<!hw.array<2xi32>, s
   return %0 : !arc.ref<!hw.array<2xi32>, state>
 }
 
-// A state read copies the state into a local buffer, here the sret buffer.
+// A state read copies the state into a local buffer.
 // CHECK-LABEL: func.func @test_state_read
-// CHECK-NEXT: arc.ref.copy %arg0, %arg1 : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, state>
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.copy %[[BUF]], %arg1 : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, state>
+// CHECK-NEXT: arc.ref.copy %arg0, %[[BUF]]
 // CHECK-NEXT: return %arg0
 func.func @test_state_read(%arg0: !arc.ref<!hw.array<2xi32>, state>) -> !hw.array<2xi32> {
   %0 = arc.ref.load %arg0 : !arc.ref<!hw.array<2xi32>, state>
@@ -177,7 +188,9 @@ func.func @test_nested_array_arg(%a: !hw.array<3x!hw.array<2xi32>>) -> !hw.array
 // CHECK-LABEL: func.func @test_nested_array_get
 // CHECK-SAME: (%[[SRET:.*]]: !arc.ref<!hw.array<2xi32>, local>, %[[ARG1:.*]]: !hw.array<3xarray<2xi32>>, %[[ARG2:.*]]: i2) -> !arc.ref<!hw.array<2xi32>, local>
 // CHECK-NEXT: %[[GET:.*]] = hw.array_get %[[ARG1]][%[[ARG2]]] : !hw.array<3xarray<2xi32>>, i2
-// CHECK-NEXT: arc.ref.store %[[GET]], %[[SRET]] : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.store %[[GET]], %[[BUF]] : !arc.ref<!hw.array<2xi32>, local>
+// CHECK-NEXT: arc.ref.copy %[[SRET]], %[[BUF]]
 // CHECK-NEXT: return %[[SRET]] : !arc.ref<!hw.array<2xi32>, local>
 func.func @test_nested_array_get(%a: !hw.array<3x!hw.array<2xi32>>, %b: i2) -> !hw.array<2xi32> {
   %0 = hw.array_get %a[%b] : !hw.array<3x!hw.array<2xi32>>, i2

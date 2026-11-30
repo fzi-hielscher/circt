@@ -233,6 +233,22 @@ def LowerCoroutinesPass : Pass<"arc-lower-coroutines", "mlir::ModuleOp"> {
 
 def LowerArrays : Pass<"arc-lower-arrays", "mlir::ModuleOp"> {
   let summary = "Lower arrays to buffers accessed through references";
+  let description = [{
+    Converts array values to buffers accessed through `!arc.ref` references.
+    The conversion is naive: every array value gets a fresh buffer, and copies
+    are made wherever a value is handed from one buffer to another. Removing
+    unnecessary buffers and copies is left to `arc-optimize-buffers`.
+  }];
+  let dependentDialects = ["arc::ArcDialect"];
+}
+
+def OptimizeBuffers : Pass<"arc-optimize-buffers", "mlir::ModuleOp"> {
+  let summary = "Remove unnecessary buffers and copies";
+  let description = [{
+    Optimizes the buffers created by `arc-lower-arrays`. A freshly allocated
+    buffer that is only copied into a function's sret buffer before returning
+    is replaced by the sret buffer.
+  }];
   let dependentDialects = ["arc::ArcDialect"];
 }
 
