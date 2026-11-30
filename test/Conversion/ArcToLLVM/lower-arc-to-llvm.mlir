@@ -108,42 +108,6 @@ func.func @seqClocks(%clk1: !seq.clock, %clk2: !seq.clock) -> !seq.clock {
 //       CHECK: [[RES2:%.+]] = llvm.and [[RES1]], [[CLK1]] : i1
 //       CHECK: llvm.return [[RES2]] : i1
 
-// Aggregates in states are loaded and stored leaf by leaf, according to the
-// Arc data layout.
-// CHECK-LABEL: llvm.func @ReadAggregates(
-// CHECK-SAME: %arg0: !llvm.ptr
-// CHECK-SAME: %arg1: !llvm.ptr
-func.func @ReadAggregates(%arg0: !arc.ref<!hw.struct<a: i1, b: i1>, state>, %arg1: !arc.ref<!hw.array<4xi1>, state>) {
-  // CHECK-NOT: llvm.load {{.*}} !llvm.struct
-  // CHECK-COUNT-2: llvm.load {{%.+}} <alignment = 1> : !llvm.ptr -> i1
-  // CHECK-NOT: llvm.load {{.*}} !llvm.array
-  // CHECK-COUNT-4: llvm.load {{%.+}} <alignment = 1> : !llvm.ptr -> i1
-  arc.ref.load %arg0 : !arc.ref<!hw.struct<a: i1, b: i1>, state>
-  arc.ref.load %arg1 : !arc.ref<!hw.array<4xi1>, state>
-  return
-}
-
-// CHECK-LABEL: llvm.func @WriteStruct(
-// CHECK-SAME: %arg0: !llvm.ptr
-// CHECK-SAME: %arg1: !llvm.struct<(i1, i1)>
-func.func @WriteStruct(%arg0: !arc.ref<!hw.struct<a: i1, b: i1>, state>, %arg1: !hw.struct<a: i1, b: i1>) {
-  // CHECK-DAG: [[A:%.+]] = llvm.extractvalue %arg1[1]
-  // CHECK-DAG: [[B:%.+]] = llvm.extractvalue %arg1[0]
-  // CHECK-DAG: llvm.store [[A]], {{%.+}} <alignment = 1> : i1, !llvm.ptr
-  // CHECK-DAG: llvm.store [[B]], {{%.+}} <alignment = 1> : i1, !llvm.ptr
-  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.struct<a: i1, b: i1>, state>
-  return
-}
-
-// CHECK-LABEL: llvm.func @WriteArray(
-// CHECK-SAME: %arg0: !llvm.ptr
-// CHECK-SAME: %arg1: !llvm.array<4 x i1>
-func.func @WriteArray(%arg0: !arc.ref<!hw.array<4xi1>, state>, %arg1: !hw.array<4xi1>) {
-  // CHECK-COUNT-4: llvm.store {{%.+}}, {{%.+}} <alignment = 1> : i1, !llvm.ptr
-  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.array<4xi1>, state>
-  return
-}
-
 // CHECK-LABEL: llvm.func @ExecuteEmpty
 func.func @ExecuteEmpty() {
   // CHECK-NEXT: llvm.br [[BB:\^.+]]
@@ -158,49 +122,23 @@ func.func @ExecuteEmpty() {
 }
 
 // CHECK-LABEL: llvm.func @ExecuteWithOperandsAndResults
-func.func @ExecuteWithOperandsAndResults(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.context) {
-  // CHECK-NEXT: llvm.br [[BB:\^.+]](%arg0, %arg1, %arg2 : i42, !llvm.array<4 x i19>, !llvm.ptr)
-  // CHECK-NEXT: [[BB]]([[ARG0:%.+]]: i42, [[ARG1:%.+]]: !llvm.array<4 x i19>, [[ARG2:%.+]]: !llvm.ptr):
-  %4:3 = arc.execute (%arg0, %arg1, %arg2 : i42, !hw.array<4xi19>, !arc.context) -> (i42, !hw.array<4xi19>, !arc.context) {
-  ^bb0(%0: i42, %1: !hw.array<4xi19>, %2: !arc.context):
+func.func @ExecuteWithOperandsAndResults(%arg0: i42, %arg1: i19, %arg2: !arc.context) {
+  // CHECK-NEXT: llvm.br [[BB:\^.+]](%arg0, %arg1, %arg2 : i42, i19, !llvm.ptr)
+  // CHECK-NEXT: [[BB]]([[ARG0:%.+]]: i42, [[ARG1:%.+]]: i19, [[ARG2:%.+]]: !llvm.ptr):
+  %4:3 = arc.execute (%arg0, %arg1, %arg2 : i42, i19, !arc.context) -> (i42, i19, !arc.context) {
+  ^bb0(%0: i42, %1: i19, %2: !arc.context):
     // CHECK-NEXT: llvm.br [[BB:\^.+]]([[ARG2]] : !llvm.ptr)
     cf.br ^bb1(%2 : !arc.context)
   ^bb1(%3: !arc.context):
     // CHECK-NEXT: [[BB]]([[ARG2:%.+]]: !llvm.ptr):
-    // CHECK-NEXT: llvm.br [[BB:\^.+]]([[ARG0]], [[ARG1]], [[ARG2]] : i42, !llvm.array<4 x i19>, !llvm.ptr)
-    arc.output %0, %1, %3 : i42, !hw.array<4xi19>, !arc.context
+    // CHECK-NEXT: llvm.br [[BB:\^.+]]([[ARG0]], [[ARG1]], [[ARG2]] : i42, i19, !llvm.ptr)
+    arc.output %0, %1, %3 : i42, i19, !arc.context
   }
-  // CHECK-NEXT: [[BB]]([[ARG0:%.+]]: i42, [[ARG1:%.+]]: !llvm.array<4 x i19>, [[ARG2:%.+]]: !llvm.ptr):
-  // CHECK-NEXT: llvm.call @Dummy([[ARG0:%.+]], [[ARG1:%.+]], [[ARG2:%.+]]) : (i42, !llvm.array<4 x i19>, !llvm.ptr) -> ()
-  call @Dummy(%4#0, %4#1, %4#2) : (i42, !hw.array<4xi19>, !arc.context) -> ()
+  // CHECK-NEXT: [[BB]]([[ARG0:%.+]]: i42, [[ARG1:%.+]]: i19, [[ARG2:%.+]]: !llvm.ptr):
+  // CHECK-NEXT: llvm.call @Dummy([[ARG0:%.+]], [[ARG1:%.+]], [[ARG2:%.+]]) : (i42, i19, !llvm.ptr) -> ()
+  call @Dummy(%4#0, %4#1, %4#2) : (i42, i19, !arc.context) -> ()
   // CHECK-NEXT: llvm.return
   return
-}
-
-// CHECK-LABEL: @issue9171
-func.func @issue9171(%arg0: !arc.ref<!hw.array<4xi1>, state>, %idx: i2) -> (i1) {
-
-  // Load the array from memory, leaf by leaf, before the state is written.
-  // CHECK-COUNT-4: llvm.load {{%.+}} <alignment = 1> : !llvm.ptr -> i1
-  // CHECK-NOT: llvm.store {{.*}}, %arg0
-
-  // Spill the array value on the stack
-  // CHECK: [[ALLOCA:%.+]] = llvm.alloca {{%.+}} x !llvm.array<4 x i1>
-  // CHECK-NEXT: llvm.store {{%.+}}, [[ALLOCA]] : !llvm.array<4 x i1>, !llvm.ptr
-
-  // Write the new value to memory, leaf by leaf.
-  // CHECK-COUNT-4: llvm.store {{%.+}}, {{%.+}} <alignment = 1> : i1, !llvm.ptr
-
-  // Load saved value from the stack
-  // CHECK: [[GPTR:%.+]] = llvm.getelementptr [[ALLOCA]][0, {{%.+}}]
-  // CHECK-NEXT: [[LD:%.+]] = llvm.load [[GPTR]]
-  // CHECK-NEXT: llvm.return [[LD]] : i1
-
-  %pre = arc.ref.load %arg0 : !arc.ref<!hw.array<4xi1>, state>
-  %cst = hw.aggregate_constant [false, true, true, false] : !hw.array<4xi1>
-  arc.ref.store %cst, %arg0 : !arc.ref<!hw.array<4xi1>, state>
-  %get = hw.array_get %pre[%idx] : !hw.array<4xi1>, i2
-  return %get : i1
 }
 
 // CHECK-LABEL: llvm.mlir.global
@@ -219,7 +157,7 @@ func.func @issue9171(%arg0: !arc.ref<!hw.array<4xi1>, state>, %idx: i2) -> (i1) 
 
 arc.runtime.model @arcRuntimeModel_fooModelSym "fooModelName" numStateBytes 1234567
 
-func.func private @Dummy(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.context)
+func.func private @Dummy(%arg0: i42, %arg1: i19, %arg2: !arc.context)
 
 
 // CHECK-LABEL: llvm.func @Time

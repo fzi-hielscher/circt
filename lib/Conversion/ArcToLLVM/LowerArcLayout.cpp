@@ -16,7 +16,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Conversion/ArcToLLVM.h"
-#include "circt/Conversion/HWToLLVM.h"
 #include "circt/Dialect/Arc/ArcDataLayout.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcTypes.h"
@@ -96,75 +95,11 @@ static Value createByteOffset(OpBuilder &builder, Location loc, Value ptr,
 // Reference Patterns
 //===----------------------------------------------------------------------===//
 
-/// Load a value of the HW type `type` from memory. Aggregates are loaded leaf
-/// by leaf at the offsets determined by the Arc data layout. This keeps memory
-/// independent of the layout LLVM would pick for the HWToLLVM types.
-static Value loadValue(OpBuilder &builder, Location loc, Value ptr, Type type,
-                       const TypeConverter &typeConverter,
-                       ArcDataLayout &dataLayout) {
-  Type llvmType = typeConverter.convertType(type);
-
-  if (auto structType = dyn_cast<hw::StructType>(type)) {
-    Value result = LLVM::PoisonOp::create(builder, loc, llvmType);
-    for (auto [index, field] : llvm::enumerate(structType.getElements())) {
-      auto offset = dataLayout.getFieldOffset(type, index);
-      Value fieldPtr = createByteOffset(builder, loc, ptr, int32_t(*offset));
-      Value fieldValue = loadValue(builder, loc, fieldPtr, field.type,
-                                   typeConverter, dataLayout);
-      result = LLVM::InsertValueOp::create(
-          builder, loc, result, fieldValue,
-          HWToLLVMEndianessConverter::convertToLLVMEndianess(type, index));
-    }
-    return result;
-  }
-
-  if (auto arrayType = dyn_cast<hw::ArrayType>(type)) {
-    Value result = LLVM::PoisonOp::create(builder, loc, llvmType);
-    for (unsigned index = 0; index < arrayType.getNumElements(); ++index) {
-      auto offset = dataLayout.getFieldOffset(type, index);
-      Value elementPtr = createByteOffset(builder, loc, ptr, int32_t(*offset));
-      Value element =
-          loadValue(builder, loc, elementPtr, arrayType.getElementType(),
-                    typeConverter, dataLayout);
-      result =
-          LLVM::InsertValueOp::create(builder, loc, result, element, index);
-    }
-    return result;
-  }
-
-  return LLVM::LoadOp::create(builder, loc, llvmType, ptr,
-                              *dataLayout.getTypeAlignment(type));
-}
-
-/// Store a value of the HW type `type` to memory. This is the counterpart to
-/// `loadValue`.
-static void storeValue(OpBuilder &builder, Location loc, Value value, Value ptr,
-                       Type type, ArcDataLayout &dataLayout) {
-  if (auto structType = dyn_cast<hw::StructType>(type)) {
-    for (auto [index, field] : llvm::enumerate(structType.getElements())) {
-      auto offset = dataLayout.getFieldOffset(type, index);
-      Value fieldPtr = createByteOffset(builder, loc, ptr, int32_t(*offset));
-      Value fieldValue = LLVM::ExtractValueOp::create(
-          builder, loc, value,
-          HWToLLVMEndianessConverter::convertToLLVMEndianess(type, index));
-      storeValue(builder, loc, fieldValue, fieldPtr, field.type, dataLayout);
-    }
-    return;
-  }
-
-  if (auto arrayType = dyn_cast<hw::ArrayType>(type)) {
-    for (unsigned index = 0; index < arrayType.getNumElements(); ++index) {
-      auto offset = dataLayout.getFieldOffset(type, index);
-      Value elementPtr = createByteOffset(builder, loc, ptr, int32_t(*offset));
-      Value element = LLVM::ExtractValueOp::create(builder, loc, value, index);
-      storeValue(builder, loc, element, elementPtr, arrayType.getElementType(),
-                 dataLayout);
-    }
-    return;
-  }
-
-  LLVM::StoreOp::create(builder, loc, value, ptr,
-                        *dataLayout.getTypeAlignment(type));
+/// Check whether a value of `type` can be loaded from and stored to memory as a
+/// whole. Aggregates are only accessed through references to their elements,
+/// and moved with `arc.ref.copy`.
+static bool isLoadableType(Type type) {
+  return isa<IntegerType, seq::ClockType>(type);
 }
 
 /// Write the constant `attr` of the HW type `type` into `bytes` at offset
@@ -348,8 +283,12 @@ struct RefLoadOpLowering : public ArcLayoutPattern<RefLoadOp> {
   LogicalResult
   matchAndRewrite(RefLoadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Value value = loadValue(rewriter, op.getLoc(), adaptor.getRef(),
-                            op.getType(), *getTypeConverter(), dataLayout);
+    if (!isLoadableType(op.getType()))
+      return op.emitOpError("cannot load a value of type ")
+             << op.getType() << " as a whole";
+    Value value = LLVM::LoadOp::create(
+        rewriter, op.getLoc(), getTypeConverter()->convertType(op.getType()),
+        adaptor.getRef(), getTypeAlignment(op.getType()));
     rewriter.replaceOp(
         op, castToOriginalType(rewriter, op.getLoc(), value, op.getType()));
     return success();
@@ -362,9 +301,12 @@ struct RefStoreOpLowering : public ArcLayoutPattern<RefStoreOp> {
   LogicalResult
   matchAndRewrite(RefStoreOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    storeValue(rewriter, op.getLoc(), adaptor.getValue(), adaptor.getRef(),
-               op.getValue().getType(), dataLayout);
-    rewriter.eraseOp(op);
+    Type type = op.getValue().getType();
+    if (!isLoadableType(type))
+      return op.emitOpError("cannot store a value of type ")
+             << type << " as a whole";
+    rewriter.replaceOpWithNewOp<LLVM::StoreOp>(
+        op, adaptor.getValue(), adaptor.getRef(), getTypeAlignment(type));
     return success();
   }
 };
@@ -435,28 +377,6 @@ struct RefGetGlobalOpLowering : public OpConversionPattern<RefGetGlobalOp> {
                   ConversionPatternRewriter &rewriter) const override {
     rewriter.replaceOpWithNewOp<LLVM::AddressOfOp>(
         op, LLVM::LLVMPointerType::get(getContext()), op.getGlobalAttr());
-    return success();
-  }
-};
-
-/// Lowers casts from array references to LLVM arrays by loading the array.
-struct RefToLLVMArrayOpLowering
-    : public ArcLayoutPattern<UnrealizedConversionCastOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-
-  LogicalResult
-  matchAndRewrite(UnrealizedConversionCastOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    auto refType = dyn_cast<RefType>(op.getOperand(0).getType());
-    if (!refType || !isa<LLVM::LLVMArrayType>(op.getResult(0).getType()))
-      return failure();
-
-    auto arrayType = getArrayType(refType);
-    if (getTypeConverter()->convertType(arrayType) != op.getResult(0).getType())
-      return rewriter.notifyMatchFailure(op, "result type mismatch");
-    Value loaded = loadValue(rewriter, op.getLoc(), adaptor.getInputs().front(),
-                             arrayType, *getTypeConverter(), dataLayout);
-    rewriter.replaceOp(op, loaded);
     return success();
   }
 };
@@ -580,17 +500,13 @@ void LowerArcLayoutPass::runOnOperation() {
     }
   }
 
-  // References become plain pointers. HW types map to
-  // their LLVM counterparts, such that loaded aggregates can be assembled.
-  // Every other type remains unchanged.
-  DataLayout mlirDataLayout = DataLayout::closest(getOperation());
+  // References become plain pointers. Every other type remains unchanged.
   LLVMTypeConverter converter(&getContext());
   converter.addConversion([](Type type) -> std::optional<Type> {
     if (isa<IndexType>(type))
       return std::nullopt;
     return type;
   });
-  populateHWToLLVMTypeConversions(converter, mlirDataLayout);
   converter.addConversion([&](seq::ClockType type) {
     return IntegerType::get(type.getContext(), 1);
   });
@@ -613,13 +529,6 @@ void LowerArcLayoutPass::runOnOperation() {
                       RefArraySliceOp, RefCopyOp, RefFieldOp, RefGetGlobalOp,
                       RefGlobalOp, RefKindCastOp, RefLoadOp, RefStoreOp,
                       RefVariantTagOp, RefZeroOp>();
-  // Casts from array references to LLVM arrays load the array. These are
-  // inserted by the InsertRuntime pass.
-  target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([](Operation *op) {
-    return !(op->getNumOperands() == 1 && op->getNumResults() == 1 &&
-             isa<RefType>(op->getOperand(0).getType()) &&
-             isa<LLVM::LLVMArrayType>(op->getResult(0).getType()));
-  });
 
   RewritePatternSet patterns(&getContext());
   patterns.add<RefGetGlobalOpLowering, RefKindCastOpLowering,
@@ -635,7 +544,6 @@ void LowerArcLayoutPass::runOnOperation() {
     RefGlobalOpLowering,
     RefLoadOpLowering,
     RefStoreOpLowering,
-    RefToLLVMArrayOpLowering,
     RefZeroOpLowering
   >(converter, &getContext(), dataLayout);
   // clang-format on

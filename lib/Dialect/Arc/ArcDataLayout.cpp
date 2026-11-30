@@ -162,25 +162,6 @@ std::optional<uint64_t> ArcDataLayout::getArrayStride(Type type) {
   return getTypeSize(shape->first);
 }
 
-std::optional<TypeLayout> ArcDataLayout::getLegacyLLVMTypeLayout(Type type) {
-  if (auto it = legacyLayoutCache.find(type); it != legacyLayoutCache.end())
-    return it->second;
-  auto layout = computeLegacyLLVMTypeLayout(type);
-  legacyLayoutCache.insert({type, layout});
-  return layout;
-}
-
-std::optional<TypeLayout> ArcDataLayout::getStateLayout(Type type) {
-  auto layout = getTypeLayout(type);
-  auto legacyLayout = getLegacyLLVMTypeLayout(type);
-  if (!layout || !legacyLayout)
-    return std::nullopt;
-  uint64_t alignment = std::max(layout->alignment, legacyLayout->alignment);
-  uint64_t size =
-      llvm::alignTo(std::max(layout->size, legacyLayout->size), alignment);
-  return TypeLayout{size, alignment};
-}
-
 std::optional<uint64_t> ArcDataLayout::getMemoryStride(MemoryType type) {
   return getTypeSize(type.getWordType());
 }
@@ -234,35 +215,6 @@ std::optional<TypeLayout> ArcDataLayout::computeTypeLayout(Type type) {
     }
     return layoutVariant(*tag, alternatives);
   }
-
-  return getLeafLayout(type);
-}
-
-std::optional<TypeLayout>
-ArcDataLayout::computeLegacyLLVMTypeLayout(Type type) {
-  // HWToLLVM preserves the element order of arrays.
-  if (auto shape = getArrayShape(type)) {
-    auto element = getLegacyLLVMTypeLayout(shape->first);
-    if (!element)
-      return std::nullopt;
-    return layoutArray(*element, shape->second);
-  }
-
-  // HWToLLVM reverses the order of struct fields.
-  if (auto structType = dyn_cast<hw::StructType>(type)) {
-    SmallVector<TypeLayout> fields;
-    for (auto field : llvm::reverse(structType.getElements())) {
-      auto layout = getLegacyLLVMTypeLayout(field.type);
-      if (!layout)
-        return std::nullopt;
-      fields.push_back(*layout);
-    }
-    return layoutFields(fields);
-  }
-
-  // Variants are never lowered through HWToLLVM.
-  if (isa<sim::VariantType>(type))
-    return getTypeLayout(type);
 
   return getLeafLayout(type);
 }

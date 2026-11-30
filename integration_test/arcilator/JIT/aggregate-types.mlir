@@ -3,7 +3,8 @@
 
 // End-to-end JIT execution test for aggregate element types in arrays,
 // validating support for HW structs and HW arrays in array buffers
-// (including zero-initialization of nested aggregate attributes).
+// (including zero-initialization of nested aggregate attributes). The injected
+// values and the index are model inputs, such that LLVM cannot fold the models.
 
 // CHECK:      struct_v0 = 0
 // CHECK-NEXT: struct_val0 = 0000
@@ -18,15 +19,14 @@
 // CHECK-NEXT: nested_v1 = 1
 // CHECK-NEXT: nested_d1_e0 = bb
 
-hw.module @ArrayOfStruct(out valid0: i1, out val0: i16, out valid1: i1, out val1: i16) {
+hw.module @ArrayOfStruct(in %idx: i1, in %val: i16, out valid0: i1, out val0: i16, out valid1: i1, out val1: i16) {
   // Array of structs with zero initialization.
   %arr_zero = hw.aggregate_constant [[false, 0 : i16], [false, 0 : i16]] : !hw.array<2x!hw.struct<valid: i1, val: i16>>
   %c_true = hw.constant true
-  %c_val = hw.constant 0x1234 : i16
-  %new_struct = hw.struct_create (%c_true, %c_val) : !hw.struct<valid: i1, val: i16>
+  %new_struct = hw.struct_create (%c_true, %val) : !hw.struct<valid: i1, val: i16>
   %c_idx0 = hw.constant 0 : i1
   %c_idx1 = hw.constant 1 : i1
-  %arr_updated = hw.array_inject %arr_zero[%c_idx1], %new_struct : !hw.array<2x!hw.struct<valid: i1, val: i16>>, i1
+  %arr_updated = hw.array_inject %arr_zero[%idx], %new_struct : !hw.array<2x!hw.struct<valid: i1, val: i16>>, i1
 
   %elem0 = hw.array_get %arr_updated[%c_idx0] : !hw.array<2x!hw.struct<valid: i1, val: i16>>, i1
   %v0 = hw.struct_extract %elem0["valid"] : !hw.struct<valid: i1, val: i16>
@@ -39,13 +39,13 @@ hw.module @ArrayOfStruct(out valid0: i1, out val0: i16, out valid1: i1, out val1
   hw.output %v0, %val0_res, %v1, %val1_res : i1, i16, i1, i16
 }
 
-hw.module @ArrayOfArray(out a0_e0: i8, out a0_e1: i8, out a1_e0: i8, out a1_e1: i8) {
+hw.module @ArrayOfArray(in %idx: i1, in %hi: i8, in %lo: i8, out a0_e0: i8, out a0_e1: i8, out a1_e0: i8, out a1_e1: i8) {
   // Array of arrays with zero initialization.
   %arr_zero = hw.aggregate_constant [[0 : i8, 0 : i8], [0 : i8, 0 : i8]] : !hw.array<2x!hw.array<2xi8>>
-  %new_subarr = hw.aggregate_constant [0x11 : i8, 0x22 : i8] : !hw.array<2xi8>
+  %new_subarr = hw.array_create %hi, %lo : i8
   %c_idx0 = hw.constant 0 : i1
   %c_idx1 = hw.constant 1 : i1
-  %arr_updated = hw.array_inject %arr_zero[%c_idx1], %new_subarr : !hw.array<2x!hw.array<2xi8>>, i1
+  %arr_updated = hw.array_inject %arr_zero[%idx], %new_subarr : !hw.array<2x!hw.array<2xi8>>, i1
 
   %elem0 = hw.array_get %arr_updated[%c_idx0] : !hw.array<2x!hw.array<2xi8>>, i1
   %a0_e0_res = hw.array_get %elem0[%c_idx0] : !hw.array<2xi8>, i1
@@ -58,15 +58,15 @@ hw.module @ArrayOfArray(out a0_e0: i8, out a0_e1: i8, out a1_e0: i8, out a1_e1: 
   hw.output %a0_e0_res, %a0_e1_res, %a1_e0_res, %a1_e1_res : i8, i8, i8, i8
 }
 
-hw.module @ArrayOfStructWithArray(out valid0: i1, out data0_e0: i8, out valid1: i1, out data1_e0: i8) {
+hw.module @ArrayOfStructWithArray(in %idx: i1, in %hi: i8, in %lo: i8, out valid0: i1, out data0_e0: i8, out valid1: i1, out data1_e0: i8) {
   // Array of structs containing nested arrays with zero initialization.
   %arr_zero = hw.aggregate_constant [[false, [0 : i8, 0 : i8]], [false, [0 : i8, 0 : i8]]] : !hw.array<2x!hw.struct<valid: i1, data: !hw.array<2xi8>>>
   %c_true = hw.constant true
-  %new_subarr = hw.aggregate_constant [0xAA : i8, 0xBB : i8] : !hw.array<2xi8>
+  %new_subarr = hw.array_create %hi, %lo : i8
   %new_struct = hw.struct_create (%c_true, %new_subarr) : !hw.struct<valid: i1, data: !hw.array<2xi8>>
   %c_idx0 = hw.constant 0 : i1
   %c_idx1 = hw.constant 1 : i1
-  %arr_updated = hw.array_inject %arr_zero[%c_idx1], %new_struct : !hw.array<2x!hw.struct<valid: i1, data: !hw.array<2xi8>>>, i1
+  %arr_updated = hw.array_inject %arr_zero[%idx], %new_struct : !hw.array<2x!hw.struct<valid: i1, data: !hw.array<2xi8>>>, i1
 
   %elem0 = hw.array_get %arr_updated[%c_idx0] : !hw.array<2x!hw.struct<valid: i1, data: !hw.array<2xi8>>>, i1
   %v0 = hw.struct_extract %elem0["valid"] : !hw.struct<valid: i1, data: !hw.array<2xi8>>
@@ -82,7 +82,16 @@ hw.module @ArrayOfStructWithArray(out valid0: i1, out data0_e0: i8, out valid1: 
 }
 
 func.func @main() {
+  %idx = arith.constant 1 : i1
+  %val = arith.constant 0x1234 : i16
+  %x11 = arith.constant 0x11 : i8
+  %x22 = arith.constant 0x22 : i8
+  %xaa = arith.constant 0xAA : i8
+  %xbb = arith.constant 0xBB : i8
+
   arc.sim.instantiate @ArrayOfStruct as %model_struct {
+    arc.sim.set_input %model_struct, "idx" = %idx : i1, !arc.sim.instance<@ArrayOfStruct>
+    arc.sim.set_input %model_struct, "val" = %val : i16, !arc.sim.instance<@ArrayOfStruct>
     arc.sim.step %model_struct : !arc.sim.instance<@ArrayOfStruct>
     %v0 = arc.sim.get_port %model_struct, "valid0" : i1, !arc.sim.instance<@ArrayOfStruct>
     %val0 = arc.sim.get_port %model_struct, "val0" : i16, !arc.sim.instance<@ArrayOfStruct>
@@ -95,6 +104,9 @@ func.func @main() {
   }
 
   arc.sim.instantiate @ArrayOfArray as %model_array {
+    arc.sim.set_input %model_array, "idx" = %idx : i1, !arc.sim.instance<@ArrayOfArray>
+    arc.sim.set_input %model_array, "hi" = %x11 : i8, !arc.sim.instance<@ArrayOfArray>
+    arc.sim.set_input %model_array, "lo" = %x22 : i8, !arc.sim.instance<@ArrayOfArray>
     arc.sim.step %model_array : !arc.sim.instance<@ArrayOfArray>
     %a0_e0 = arc.sim.get_port %model_array, "a0_e0" : i8, !arc.sim.instance<@ArrayOfArray>
     %a0_e1 = arc.sim.get_port %model_array, "a0_e1" : i8, !arc.sim.instance<@ArrayOfArray>
@@ -107,6 +119,9 @@ func.func @main() {
   }
 
   arc.sim.instantiate @ArrayOfStructWithArray as %model_nested {
+    arc.sim.set_input %model_nested, "idx" = %idx : i1, !arc.sim.instance<@ArrayOfStructWithArray>
+    arc.sim.set_input %model_nested, "hi" = %xaa : i8, !arc.sim.instance<@ArrayOfStructWithArray>
+    arc.sim.set_input %model_nested, "lo" = %xbb : i8, !arc.sim.instance<@ArrayOfStructWithArray>
     arc.sim.step %model_nested : !arc.sim.instance<@ArrayOfStructWithArray>
     %v0 = arc.sim.get_port %model_nested, "valid0" : i1, !arc.sim.instance<@ArrayOfStructWithArray>
     %d0_e0 = arc.sim.get_port %model_nested, "data0_e0" : i8, !arc.sim.instance<@ArrayOfStructWithArray>

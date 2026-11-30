@@ -87,21 +87,6 @@ public:
   /// Return the distance in bytes between consecutive elements of an array.
   std::optional<uint64_t> getArrayStride(mlir::Type type);
 
-  /// Return the layout LLVM uses for `type` after the HWToLLVM type conversion.
-  /// This differs from `getTypeLayout` since HWToLLVM reverses the order of
-  /// struct fields.
-  ///
-  /// This is transitional: as long as some aggregates are still accessed
-  /// through HWToLLVM types, state slots must be large enough for both
-  /// layouts. It will be removed once Arc no longer uses HWToLLVM to lower
-  /// aggregates.
-  std::optional<TypeLayout> getLegacyLLVMTypeLayout(mlir::Type type);
-
-  /// Return the layout of a state slot holding a value of `type`. The slot is
-  /// large and aligned enough for both `getTypeLayout` and
-  /// `getLegacyLLVMTypeLayout`.
-  std::optional<TypeLayout> getStateLayout(mlir::Type type);
-
   /// Return the distance in bytes between consecutive words of a memory.
   std::optional<uint64_t> getMemoryStride(MemoryType type);
 
@@ -111,11 +96,9 @@ public:
 private:
   std::optional<TypeLayout> getLeafLayout(mlir::Type type);
   std::optional<TypeLayout> computeTypeLayout(mlir::Type type);
-  std::optional<TypeLayout> computeLegacyLLVMTypeLayout(mlir::Type type);
 
   mlir::DataLayout dataLayout;
   llvm::DenseMap<mlir::Type, std::optional<TypeLayout>> layoutCache;
-  llvm::DenseMap<mlir::Type, std::optional<TypeLayout>> legacyLayoutCache;
 };
 
 } // namespace arc

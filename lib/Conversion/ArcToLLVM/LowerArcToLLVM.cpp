@@ -9,7 +9,6 @@
 #include "circt/Conversion/ArcToLLVM.h"
 #include "circt/Conversion/CombToArith.h"
 #include "circt/Conversion/CombToLLVM.h"
-#include "circt/Conversion/HWToLLVM.h"
 #include "circt/Dialect/Arc/ArcAttributes.h"
 #include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
@@ -1309,12 +1308,25 @@ void LowerArcToLLVMPass::runOnOperation() {
         func.setArgAttr(i, noaliasName, UnitAttr::get(&getContext()));
   });
 
-  // Collect the symbols in the root op such that the HW-to-LLVM lowering can
-  // create LLVM globals with non-colliding names.
-  Namespace globals;
-  SymbolCache cache;
-  cache.addDefinitions(getOperation());
-  globals.add(cache);
+  // Aggregates must have been bufferized before. Report remaining aggregate
+  // values with a clear error.
+  auto isAggregate = [](Type type) {
+    return isa<hw::ArrayType, hw::StructType, hw::UnionType, sim::VariantType>(
+        type);
+  };
+  auto result = getOperation().walk([&](Operation *op) {
+    bool hasAggregate = llvm::any_of(op->getResultTypes(), isAggregate);
+    for (auto &region : op->getRegions())
+      for (auto &block : region)
+        hasAggregate |= llvm::any_of(block.getArgumentTypes(), isAggregate);
+    if (!hasAggregate)
+      return WalkResult::advance();
+    op->emitOpError("produces an aggregate value; aggregates must be "
+                    "bufferized before lowering to LLVM");
+    return WalkResult::interrupt();
+  });
+  if (result.wasInterrupted())
+    return signalPassFailure();
 
   // Setup the conversion target. Explicitly mark `scf.yield` legal since it
   // does not have a conversion itself, which would cause it to fail
@@ -1371,19 +1383,8 @@ void LowerArcToLLVMPass::runOnOperation() {
   ub::populateUBToLLVMConversionPatterns(converter, patterns);
   populateAnyFunctionOpInterfaceTypeConversionPattern(patterns, converter);
 
-  // CIRCT patterns.
-  DataLayout layout = DataLayout::closest(getOperation());
-  DenseMap<std::pair<Type, ArrayAttr>, LLVM::GlobalOp> constAggregateGlobalsMap;
-  populateHWToLLVMTypeConversions(converter, layout);
-  std::optional<HWToLLVMArraySpillCache> spillCacheOpt =
-      HWToLLVMArraySpillCache();
-  {
-    OpBuilder spillBuilder(getOperation());
-    spillCacheOpt->spillNonHWOps(spillBuilder, converter, getOperation());
-  }
-  populateHWToLLVMConversionPatterns(converter, patterns, globals,
-                                     constAggregateGlobalsMap, spillCacheOpt);
-
+  // CIRCT patterns. Aggregates have been bufferized at this point; HW
+  // aggregate types have no LLVM type conversion.
   populateCombToArithConversionPatterns(converter, patterns);
   populateCombToLLVMConversionPatterns(converter, patterns);
 

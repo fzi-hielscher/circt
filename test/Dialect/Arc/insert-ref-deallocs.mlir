@@ -336,6 +336,49 @@ func.func @While(%arg0: !arc.ref<!A, local>, %c: i1) -> !A {
   return %1 : !A
 }
 
+// Merges inside `arc.execute` get slots in the body, since the op is isolated
+// from above.
+// CHECK-LABEL: func.func @Execute
+// CHECK-NEXT:   arc.execute
+// CHECK-NEXT:   ^bb0([[A:%.+]]: !arc.ref<!hw.array<2xi8>, local>, [[C:%.+]]: i1):
+// CHECK-NEXT:     [[SLOT:%.+]] = arc.ref.alloc
+// CHECK:          arc.ref.copy [[SLOT]], [[A]]
+// CHECK:          arc.ref.copy [[SLOT]], [[A]]
+// CHECK:          arc.ref.load
+// CHECK-NEXT:     arc.ref.dealloc [[SLOT]]
+// CHECK-NEXT:     arc.output
+func.func @Execute(%arg0: !arc.ref<!A, local>, %arg1: i1) -> i8 {
+  %0 = arc.execute (%arg0, %arg1 : !arc.ref<!A, local>, i1) -> (i8) {
+  ^bb0(%a: !arc.ref<!A, local>, %c: i1):
+    cf.cond_br %c, ^bb1(%a : !arc.ref<!A, local>), ^bb1(%a : !arc.ref<!A, local>)
+  ^bb1(%b: !arc.ref<!A, local>):
+    %c0 = arith.constant 0 : index
+    %e = arc.ref.array_element %b[%c0] : !arc.ref<!A, local>
+    %v = arc.ref.load %e : !arc.ref<i8, local>
+    arc.output %v : i8
+  }
+  return %0 : i8
+}
+
+// A buffer passed into `arc.execute` lives until after the op.
+// CHECK-LABEL: func.func @ExecuteOperand
+// CHECK-NEXT:   [[BUF:%.+]] = arc.ref.alloc
+// CHECK-NEXT:   arc.execute ([[BUF]]
+// CHECK:        }
+// CHECK-NEXT:   arc.ref.dealloc [[BUF]]
+// CHECK-NEXT:   return
+func.func @ExecuteOperand(%arg0: i8) {
+  %0 = arc.ref.alloc : !arc.ref<!A, local>
+  arc.execute (%0, %arg0 : !arc.ref<!A, local>, i8) {
+  ^bb0(%a: !arc.ref<!A, local>, %x: i8):
+    %c0 = arith.constant 0 : index
+    %e = arc.ref.array_element %a[%c0] : !arc.ref<!A, local>
+    arc.ref.store %x, %e : !arc.ref<i8, local>
+    arc.output
+  }
+  return
+}
+
 arc.ref.global @K : !A = [1 : i8, 2 : i8]
 
 // Aggregate values are `readonly` borrows. Merges of them get a `local` slot,

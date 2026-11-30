@@ -166,11 +166,9 @@ void circt::populateArcLayoutLoweringPipeline(OpPassManager &pm,
     opts.traceFileName = options.traceFileName;
     pm.addPass(createInsertRuntime(opts));
   }
-  if (options.bufferizeArrays) {
-    pm.addPass(createLowerAggregates());
-    pm.addPass(createOptimizeBuffers());
-    pm.addPass(createInsertRefDeallocs());
-  }
+  pm.addPass(createLowerAggregates());
+  pm.addPass(createOptimizeBuffers());
+  pm.addPass(createInsertRefDeallocs());
   pm.addPass(createInferContext());
   pm.addPass(createLowerArcLayoutPass());
 }

@@ -89,7 +89,6 @@ TEST_F(ArcDataLayoutTest, Unsupported) {
   auto nested = hw::ArrayType::get(structType({intType(8), indexType}), 2);
   EXPECT_FALSE(ArcDataLayout::isStorable(nested));
   EXPECT_FALSE(dl.getTypeLayout(nested));
-  EXPECT_FALSE(dl.getStateLayout(nested));
 }
 
 TEST_F(ArcDataLayoutTest, Arrays) {
@@ -120,15 +119,6 @@ TEST_F(ArcDataLayoutTest, Structs) {
 
   // Empty structs occupy no memory.
   EXPECT_EQ(dl.getTypeLayout(structType({})), (TypeLayout{0, 1}));
-}
-
-TEST_F(ArcDataLayoutTest, LegacyLayout) {
-  ArcDataLayout dl(module.get());
-  // HWToLLVM reverses struct fields. This changes the field offsets, but not
-  // the overall size and alignment.
-  auto type = structType({intType(8), intType(32), intType(16)});
-  EXPECT_EQ(dl.getLegacyLLVMTypeLayout(type), (TypeLayout{12, 4}));
-  EXPECT_EQ(dl.getStateLayout(type), (TypeLayout{12, 4}));
 }
 
 TEST_F(ArcDataLayoutTest, Unions) {
@@ -171,7 +161,6 @@ TEST_F(ArcDataLayoutTest, Variants) {
   EXPECT_EQ(dl.getFieldOffset(type, 0), 4u);
   EXPECT_EQ(dl.getFieldOffset(type, 2), 4u);
   EXPECT_FALSE(dl.getFieldOffset(type, 3));
-  EXPECT_EQ(dl.getStateLayout(type), (TypeLayout{8, 4}));
 
   // Small payloads are packed right after the tag.
   auto small = variantType({intType(8), intType(1)});

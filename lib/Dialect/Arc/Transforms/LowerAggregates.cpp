@@ -562,6 +562,114 @@ struct ConvertStructInject : public OpConversionPattern<StructInjectOp> {
   }
 };
 
+/// The original result types of `arc.execute` ops converted by
+/// `ConvertExecute`, used to identify the outputs returned through buffers.
+using ExecuteResultTypes = DenseMap<Operation *, SmallVector<Type>>;
+
+/// Lowers `arc.execute` ops with aggregate operands or results. Like function
+/// results, aggregate results are written to buffers allocated outside the op,
+/// which are passed as additional trailing operands. The aggregate results are
+/// removed, and the buffers are used in their place. Since the op is isolated
+/// from above, this is the only way to return a buffer that outlives the body.
+struct ConvertExecute : public OpConversionPattern<ExecuteOp> {
+  ConvertExecute(const TypeConverter &typeConverter, MLIRContext *context,
+                 ExecuteResultTypes &originalTypes)
+      : OpConversionPattern(typeConverter, context),
+        originalTypes(originalTypes) {}
+
+  LogicalResult
+  matchAndRewrite(ExecuteOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    const TypeConverter &converter = *getTypeConverter();
+    SmallVector<Value> inputs(adaptor.getInputs());
+    SmallVector<Type> newResultTypes;
+    SmallVector<Value> buffers;
+    for (Type type : op.getResultTypes()) {
+      Type newType = converter.convertType(type);
+      if (!newType)
+        return failure();
+      if (isSRetResult(type, newType)) {
+        Value buffer = allocBuffer(newType, rewriter, op.getLoc());
+        buffers.push_back(buffer);
+        inputs.push_back(buffer);
+      } else {
+        newResultTypes.push_back(newType);
+        buffers.push_back({});
+      }
+    }
+
+    // Convert the entry block arguments and add arguments for the buffers.
+    TypeConverter::SignatureConversion conversion(op.getInputs().size());
+    for (auto [index, input] : llvm::enumerate(adaptor.getInputs()))
+      conversion.addInputs(index, input.getType());
+    for (auto input : ArrayRef(inputs).drop_front(op.getInputs().size()))
+      conversion.addInputs(input.getType());
+
+    auto newOp =
+        ExecuteOp::create(rewriter, op.getLoc(), newResultTypes, inputs);
+    originalTypes[newOp] = SmallVector<Type>(op.getResultTypes());
+    rewriter.inlineRegionBefore(op.getBody(), newOp.getBody(),
+                                newOp.getBody().end());
+    if (failed(rewriter.convertRegionTypes(&newOp.getBody(), converter,
+                                           &conversion)))
+      return failure();
+
+    // The buffers written by the body become the aggregate results.
+    SmallVector<Value> replacements;
+    auto newResults = newOp.getResults().begin();
+    for (Value buffer : buffers)
+      replacements.push_back(
+          buffer ? finishBuffer(buffer, rewriter, op.getLoc()) : *newResults++);
+    rewriter.replaceOp(op, replacements);
+    return success();
+  }
+
+  ExecuteResultTypes &originalTypes;
+};
+
+/// Lowers the `arc.output` terminators of `arc.execute` ops. Aggregate results
+/// are copied into the buffers passed in as trailing operands of the op, and
+/// removed from the outputs.
+struct ConvertExecuteOutput : public OpConversionPattern<arc::OutputOp> {
+  ConvertExecuteOutput(const TypeConverter &typeConverter, MLIRContext *context,
+                       ExecuteResultTypes &originalTypes)
+      : OpConversionPattern(typeConverter, context),
+        originalTypes(originalTypes) {}
+
+  LogicalResult
+  matchAndRewrite(arc::OutputOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto executeOp = dyn_cast<ExecuteOp>(op->getParentOp());
+    if (!executeOp)
+      return failure();
+    auto it = originalTypes.find(executeOp);
+    if (it == originalTypes.end())
+      return failure();
+    ArrayRef<Type> resultTypes = it->second;
+
+    // The buffers are the trailing arguments of the body.
+    unsigned numBuffers = llvm::count_if(resultTypes, [&](Type type) {
+      return isSRetResult(type, getTypeConverter()->convertType(type));
+    });
+    auto buffers =
+        executeOp.getBody().front().getArguments().take_back(numBuffers);
+    SmallVector<Value> outputs;
+    unsigned bufferIndex = 0;
+    for (auto [type, output] :
+         llvm::zip_equal(resultTypes, adaptor.getOutputs())) {
+      if (isSRetResult(type, getTypeConverter()->convertType(type)))
+        RefCopyOp::create(rewriter, op.getLoc(), buffers[bufferIndex++],
+                          output);
+      else
+        outputs.push_back(output);
+    }
+    rewriter.replaceOpWithNewOp<arc::OutputOp>(op, outputs);
+    return success();
+  }
+
+  ExecuteResultTypes &originalTypes;
+};
+
 /// Store the tag value `tag` into the variant referenced by `ref`.
 static void storeVariantTag(Value ref, uint64_t tag, OpBuilder &builder,
                             Location loc) {
@@ -852,6 +960,9 @@ void LowerAggregatesPass::runOnOperation() {
 
   target.markUnknownOpDynamicallyLegal(
       [&](Operation *op) { return converter.isLegal(op); });
+  target.addDynamicallyLegalOp<ExecuteOp>([&](ExecuteOp op) {
+    return converter.isLegal(op) && converter.isLegal(&op.getBody());
+  });
   target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp func) {
     FunctionType fty = func.getFunctionType();
     return converter.isLegal(fty.getInputs()) &&
@@ -886,6 +997,9 @@ void LowerAggregatesPass::runOnOperation() {
            ConvertVariantIsValueless, ConvertUnrealizedConversionCast>(
           converter, &getContext());
   patterns.add<ConvertReturn>(converter, &getContext(), originalTypes);
+  ExecuteResultTypes executeResultTypes;
+  patterns.add<ConvertExecute, ConvertExecuteOutput>(converter, &getContext(),
+                                                     executeResultTypes);
   patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
                                          globals);
 

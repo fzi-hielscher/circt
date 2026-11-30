@@ -120,60 +120,6 @@ func.func @GetGlobal() -> !arc.ref<!hw.array<2xi32>, readonly> {
   return %0 : !arc.ref<!hw.array<2xi32>, readonly>
 }
 
-// Aggregates are loaded and stored leaf by leaf.
-// CHECK-LABEL: @LoadArray
-// CHECK-NEXT: %[[P:.*]] = llvm.mlir.poison : !llvm.array<2 x i32>
-// CHECK-NEXT: %[[G0:.*]] = llvm.getelementptr %arg0[0] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[L0:.*]] = llvm.load %[[G0]] <alignment = 4> : !llvm.ptr -> i32
-// CHECK-NEXT: %[[I0:.*]] = llvm.insertvalue %[[L0]], %[[P]][0]
-// CHECK-NEXT: %[[G1:.*]] = llvm.getelementptr %arg0[4] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[L1:.*]] = llvm.load %[[G1]] <alignment = 4> : !llvm.ptr -> i32
-// CHECK-NEXT: %[[I1:.*]] = llvm.insertvalue %[[L1]], %[[I0]][1]
-// CHECK-NEXT: llvm.return %[[I1]]
-func.func @LoadArray(%arg0: !arc.ref<!hw.array<2xi32>, local>) -> !hw.array<2xi32> {
-  %0 = arc.ref.load %arg0 : !arc.ref<!hw.array<2xi32>, local>
-  return %0 : !hw.array<2xi32>
-}
-
-// CHECK-LABEL: @StoreArray
-// CHECK-NEXT: %[[G0:.*]] = llvm.getelementptr %arg0[0] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[V0:.*]] = llvm.extractvalue %arg1[0]
-// CHECK-NEXT: llvm.store %[[V0]], %[[G0]] <alignment = 4> : i32, !llvm.ptr
-// CHECK-NEXT: %[[G1:.*]] = llvm.getelementptr %arg0[4] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[V1:.*]] = llvm.extractvalue %arg1[1]
-// CHECK-NEXT: llvm.store %[[V1]], %[[G1]] <alignment = 4> : i32, !llvm.ptr
-func.func @StoreArray(%arg0: !arc.ref<!hw.array<2xi32>, local>, %arg1: !hw.array<2xi32>) {
-  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.array<2xi32>, local>
-  return
-}
-
-// HWToLLVM reverses the fields of the LLVM struct.
-// CHECK-LABEL: @LoadStruct
-// CHECK-NEXT: %[[P:.*]] = llvm.mlir.poison : !llvm.struct<(i16, i1)>
-// CHECK-NEXT: %[[G0:.*]] = llvm.getelementptr %arg0[0] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[L0:.*]] = llvm.load %[[G0]] <alignment = 1> : !llvm.ptr -> i1
-// CHECK-NEXT: %[[I0:.*]] = llvm.insertvalue %[[L0]], %[[P]][1]
-// CHECK-NEXT: %[[G1:.*]] = llvm.getelementptr %arg0[2] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[L1:.*]] = llvm.load %[[G1]] <alignment = 2> : !llvm.ptr -> i16
-// CHECK-NEXT: %[[I1:.*]] = llvm.insertvalue %[[L1]], %[[I0]][0]
-// CHECK-NEXT: llvm.return %[[I1]]
-func.func @LoadStruct(%arg0: !arc.ref<!hw.struct<foo: i1, bar: i16>, local>) -> !hw.struct<foo: i1, bar: i16> {
-  %0 = arc.ref.load %arg0 : !arc.ref<!hw.struct<foo: i1, bar: i16>, local>
-  return %0 : !hw.struct<foo: i1, bar: i16>
-}
-
-// CHECK-LABEL: @StoreStruct
-// CHECK-NEXT: %[[G0:.*]] = llvm.getelementptr %arg0[0] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[V0:.*]] = llvm.extractvalue %arg1[1]
-// CHECK-NEXT: llvm.store %[[V0]], %[[G0]] <alignment = 1> : i1, !llvm.ptr
-// CHECK-NEXT: %[[G1:.*]] = llvm.getelementptr %arg0[2] : (!llvm.ptr) -> !llvm.ptr, i8
-// CHECK-NEXT: %[[V1:.*]] = llvm.extractvalue %arg1[0]
-// CHECK-NEXT: llvm.store %[[V1]], %[[G1]] <alignment = 2> : i16, !llvm.ptr
-func.func @StoreStruct(%arg0: !arc.ref<!hw.struct<foo: i1, bar: i16>, local>, %arg1: !hw.struct<foo: i1, bar: i16>) {
-  arc.ref.store %arg1, %arg0 : !arc.ref<!hw.struct<foo: i1, bar: i16>, local>
-  return
-}
-
 // CHECK-LABEL: @Mux
 // CHECK-NEXT: %[[R:.*]] = llvm.select %arg2, %arg0, %arg1 : i1, !llvm.ptr
 // CHECK-NEXT: llvm.return %[[R]]

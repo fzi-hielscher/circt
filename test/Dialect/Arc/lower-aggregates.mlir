@@ -564,3 +564,30 @@ func.func @test_variant_query(%v: !sim.variant<a: i8, b: !hw.struct<x: i16>>) ->
   %2 = sim.variant_extract %v["a"] : !sim.variant<a: i8, b: !hw.struct<x: i16>>
   return %0, %1, %2 : i1, i1, i8
 }
+
+// Aggregate results of `arc.execute` are written to buffers allocated outside
+// the op, which are passed as trailing operands and used in place of the
+// results.
+// CHECK-LABEL: func.func @test_execute
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi8>, local>
+// CHECK-NEXT: %[[R:.*]] = arc.execute (%arg0, %arg1, %[[BUF]] : !arc.ref<!hw.array<2xi8>, readonly>, i8, !arc.ref<!hw.array<2xi8>, local>) -> (i8) {
+// CHECK-NEXT: ^bb0(%[[A:.*]]: !arc.ref<!hw.array<2xi8>, readonly>, %[[X:.*]]: i8, %[[OUT:.*]]: !arc.ref<!hw.array<2xi8>, local>):
+// CHECK:        %[[INJ:.*]] = arc.ref.alloc
+// CHECK:        %[[INJV:.*]] = arc.ref.kind_cast %[[INJ]]
+// CHECK-NEXT:   arc.ref.copy %[[OUT]], %[[INJV]]
+// CHECK-NEXT:   arc.output %[[X]] : i8
+// CHECK-NEXT: }
+// CHECK-NEXT: %[[V:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK:      arc.ref.array_element %[[V]]
+// CHECK:      return %[[R]],
+func.func @test_execute(%a: !hw.array<2xi8>, %x: i8) -> (i8, i8) {
+  %0:2 = arc.execute (%a, %x : !hw.array<2xi8>, i8) -> (i8, !hw.array<2xi8>) {
+  ^bb0(%arg0: !hw.array<2xi8>, %arg1: i8):
+    %i = hw.constant 0 : i1
+    %1 = hw.array_inject %arg0[%i], %arg1 : !hw.array<2xi8>, i1
+    arc.output %arg1, %1 : i8, !hw.array<2xi8>
+  }
+  %t = hw.constant 1 : i1
+  %2 = hw.array_get %0#1[%t] : !hw.array<2xi8>, i1
+  return %0#0, %2 : i8, i8
+}

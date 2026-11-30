@@ -16,7 +16,6 @@ add_circt_conversion_library(CIRCTArcToLLVM
   CIRCTSim
   CIRCTCombToArith
   CIRCTCombToLLVM
-  CIRCTHWToLLVM
   MLIRArithToLLVM
   MLIRControlFlowToLLVM
   MLIRFuncToLLVM

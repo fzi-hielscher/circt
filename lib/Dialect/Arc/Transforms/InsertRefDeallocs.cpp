@@ -397,6 +397,12 @@ DeallocInserter::collectAliases(RefAllocOp alloc,
         continue;
       }
 
+      // `arc.execute` forwards its operands to the body.
+      if (auto executeOp = dyn_cast<ExecuteOp>(user)) {
+        addAlias(executeOp.getBody().getArgument(operandNumber));
+        continue;
+      }
+
       // Branches forward references to their successors.
       if (auto branch = dyn_cast<BranchOpInterface>(user)) {
         if (auto arg = branch.getSuccessorBlockArgument(operandNumber))
