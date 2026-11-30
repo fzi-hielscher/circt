@@ -259,7 +259,8 @@ def LowerAggregates : Pass<"arc-lower-aggregates", "mlir::ModuleOp"> {
     Accessing an array element with an out-of-bounds index reads zero, and an
     out-of-bounds write is dropped.
 
-    Currently only arrays are lowered.
+    Currently arrays and structs are lowered. Unions are stored as opaque values
+    inside buffers.
   }];
   let dependentDialects = [
     "arc::ArcDialect", "comb::CombDialect", "hw::HWDialect",

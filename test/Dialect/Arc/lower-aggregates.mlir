@@ -1,7 +1,8 @@
 // RUN: circt-opt %s --arc-lower-aggregates -o - | FileCheck %s
 
 // Constants are hoisted into deduplicated globals.
-// CHECK: arc.ref.global @[[CONST:.+]] : !hw.array<2xi32> = [0 : i32, 1 : i32]
+// CHECK-DAG: arc.ref.global @[[CONST:.+]] : !hw.array<2xi32> = [0 : i32, 1 : i32]
+// CHECK-DAG: arc.ref.global @[[SCONST:.+]] : !hw.struct<a: i1, b: !hw.array<2xi8>> = [true, [1 : i8, 2 : i8]]
 // CHECK-NOT: arc.ref.global
 
 // CHECK-LABEL: @test_func_arg
@@ -213,11 +214,104 @@ func.func @test_state_write(%arg0: !arc.ref<!hw.array<2xi32>, state>, %arg1: !hw
 // CHECK:      arc.ref.store
 // CHECK-NEXT: %[[R:.*]] = arc.ref.kind_cast
 // CHECK-NEXT: %[[V:.*]] = arc.ref.load %[[R]] : !arc.ref<!hw.array<2xi32>, readonly>
-// CHECK-NEXT: hw.struct_create (%[[V]])
-func.func @test_load_after_fill(%a: i32, %b: i32) -> !hw.struct<x: !hw.array<2xi32>> {
+// CHECK-NEXT: hw.union_create "x", %[[V]]
+func.func @test_load_after_fill(%a: i32, %b: i32) -> !hw.union<x: !hw.array<2xi32>> {
   %0 = hw.array_create %a, %b : i32
-  %1 = hw.struct_create (%0) : !hw.struct<x: !hw.array<2xi32>>
-  return %1 : !hw.struct<x: !hw.array<2xi32>>
+  %1 = hw.union_create "x", %0 : !hw.union<x: !hw.array<2xi32>>
+  return %1 : !hw.union<x: !hw.array<2xi32>>
+}
+
+// CHECK-LABEL: func.func @test_struct_create
+// CHECK-SAME: (%[[SRET:.*]]: !arc.ref<!hw.struct<a: i1, b: !hw.array<2xi8>>, local> {arc.sret}, %[[A:.*]]: i1, %[[B:.*]]: !arc.ref<!hw.array<2xi8>, readonly>) {
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<a: i1, b: !hw.array<2xi8>>, local>
+// CHECK-NEXT: %[[FA:.*]] = arc.ref.field %[[BUF]]["a"]
+// CHECK-NEXT: arc.ref.store %[[A]], %[[FA]] : !arc.ref<i1, local>
+// CHECK-NEXT: %[[FB:.*]] = arc.ref.field %[[BUF]]["b"]
+// CHECK-NEXT: arc.ref.copy %[[FB]], %[[B]]
+// CHECK-NEXT: %[[BUFV:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK-NEXT: arc.ref.copy %[[SRET]], %[[BUFV]]
+// CHECK-NEXT: return{{$}}
+func.func @test_struct_create(%a: i1, %b: !hw.array<2xi8>) -> !hw.struct<a: i1, b: !hw.array<2xi8>> {
+  %0 = hw.struct_create (%a, %b) : !hw.struct<a: i1, b: !hw.array<2xi8>>
+  return %0 : !hw.struct<a: i1, b: !hw.array<2xi8>>
+}
+
+// Leaf fields are loaded, aggregate fields are accessed in place.
+// CHECK-LABEL: func.func @test_struct_extract
+// CHECK-NEXT: %[[FA:.*]] = arc.ref.field %arg0["a"]
+// CHECK-NEXT: %[[A:.*]] = arc.ref.load %[[FA]] : !arc.ref<i1, readonly>
+// CHECK-NEXT: %[[FB:.*]] = arc.ref.field %arg0["b"]
+// CHECK-NEXT: %[[IDX:.*]] = arith.index_castui %arg1
+// CHECK-NEXT: %[[E:.*]] = arc.ref.array_element %[[FB]][%[[IDX]]]
+// CHECK-NEXT: %[[B:.*]] = arc.ref.load %[[E]] : !arc.ref<i8, readonly>
+// CHECK-NEXT: return %[[A]], %[[B]]
+func.func @test_struct_extract(%a: !hw.struct<a: i1, b: !hw.array<2xi8>>, %i: i1) -> (i1, i8) {
+  %0 = hw.struct_extract %a["a"] : !hw.struct<a: i1, b: !hw.array<2xi8>>
+  %1 = hw.struct_extract %a["b"] : !hw.struct<a: i1, b: !hw.array<2xi8>>
+  %2 = hw.array_get %1[%i] : !hw.array<2xi8>, i1
+  return %0, %2 : i1, i8
+}
+
+// CHECK-LABEL: func.func @test_struct_explode
+// CHECK-NEXT: %[[FA:.*]] = arc.ref.field %arg0["a"]
+// CHECK-NEXT: %[[A:.*]] = arc.ref.load %[[FA]] : !arc.ref<i1, readonly>
+// CHECK-NEXT: %[[FB:.*]] = arc.ref.field %arg0["b"]
+// CHECK-NEXT: %[[B:.*]] = arc.ref.load %[[FB]] : !arc.ref<i8, readonly>
+// CHECK-NEXT: return %[[A]], %[[B]]
+func.func @test_struct_explode(%a: !hw.struct<a: i1, b: i8>) -> (i1, i8) {
+  %0, %1 = hw.struct_explode %a : !hw.struct<a: i1, b: i8>
+  return %0, %1 : i1, i8
+}
+
+// CHECK-LABEL: func.func @test_struct_inject
+// CHECK-SAME: (%[[SRET:.*]]: !arc.ref<!hw.struct<a: i1, b: i8>, local> {arc.sret}, %[[S:.*]]: !arc.ref<!hw.struct<a: i1, b: i8>, readonly>, %[[V:.*]]: i8) {
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<a: i1, b: i8>, local>
+// CHECK-NEXT: arc.ref.copy %[[BUF]], %[[S]]
+// CHECK-NEXT: %[[FB:.*]] = arc.ref.field %[[BUF]]["b"]
+// CHECK-NEXT: arc.ref.store %[[V]], %[[FB]] : !arc.ref<i8, local>
+// CHECK-NEXT: %[[BUFV:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK-NEXT: arc.ref.copy %[[SRET]], %[[BUFV]]
+// CHECK-NEXT: return{{$}}
+func.func @test_struct_inject(%a: !hw.struct<a: i1, b: i8>, %b: i8) -> !hw.struct<a: i1, b: i8> {
+  %0 = hw.struct_inject %a["b"], %b : !hw.struct<a: i1, b: i8>
+  return %0 : !hw.struct<a: i1, b: i8>
+}
+
+// CHECK-LABEL: func.func @test_struct_constant
+// CHECK-NEXT: %[[G:.*]] = arc.ref.get_global @[[SCONST]]
+// CHECK-NEXT: %[[F:.*]] = arc.ref.field %[[G]]["b"]
+// CHECK-NEXT: arith.index_castui
+// CHECK-NEXT: %[[E:.*]] = arc.ref.array_element %[[F]]
+// CHECK-NEXT: arc.ref.load %[[E]] : !arc.ref<i8, readonly>
+func.func @test_struct_constant(%i: i1) -> i8 {
+  %0 = hw.aggregate_constant [true, [1 : i8, 2 : i8]] : !hw.struct<a: i1, b: !hw.array<2xi8>>
+  %1 = hw.struct_extract %0["b"] : !hw.struct<a: i1, b: !hw.array<2xi8>>
+  %2 = hw.array_get %1[%i] : !hw.array<2xi8>, i1
+  return %2 : i8
+}
+
+// Unions are not bufferized. They are stored as opaque values in buffers.
+// CHECK-LABEL: func.func @test_struct_of_union
+// CHECK-NEXT: %[[F:.*]] = arc.ref.field %arg0["u"]
+// CHECK-NEXT: %[[U:.*]] = arc.ref.load %[[F]] : !arc.ref<!hw.union<a: i8, b: i16>, readonly>
+// CHECK-NEXT: %[[V:.*]] = hw.union_extract %[[U]]["b"]
+// CHECK-NEXT: return %[[V]]
+func.func @test_struct_of_union(%a: !hw.struct<u: !hw.union<a: i8, b: i16>>) -> i16 {
+  %0 = hw.struct_extract %a["u"] : !hw.struct<u: !hw.union<a: i8, b: i16>>
+  %1 = hw.union_extract %0["b"] : !hw.union<a: i8, b: i16>
+  return %1 : i16
+}
+
+// Poison aggregates are uninitialized buffers.
+// CHECK-LABEL: func.func @test_poison
+// CHECK-NEXT: %[[A:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<a: i1>, local>
+// CHECK-NEXT: %[[V:.*]] = arc.ref.kind_cast %[[A]]
+// CHECK-NEXT: %[[F:.*]] = arc.ref.field %[[V]]["a"]
+// CHECK-NEXT: arc.ref.load %[[F]] : !arc.ref<i1, readonly>
+func.func @test_poison() -> i1 {
+  %0 = ub.poison : !hw.struct<a: i1>
+  %1 = hw.struct_extract %0["a"] : !hw.struct<a: i1>
+  return %1 : i1
 }
 
 // Nested arrays are bufferized as a whole.

@@ -19,6 +19,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/BuiltinTypes.h"
@@ -122,9 +123,17 @@ static Value getIndexInBounds(OpBuilder &builder, Location loc,
 
 /// Return whether a function result of type `type`, converted to `newType`, is
 /// returned through a buffer allocated by the caller. This is the case for all
-/// arrays converted to references. Nested arrays are not converted.
+/// bufferized aggregates, but not for references returned by the function.
 static bool isSRetResult(Type type, Type newType) {
-  return isa<ArrayType>(type) && isa<RefType>(newType);
+  return !isa<RefType>(type) && isa<RefType>(newType);
+}
+
+/// Return a reference to the field `index` of the struct referenced by `ref`.
+static Value getFieldRef(Value ref, unsigned index, OpBuilder &builder,
+                         Location loc) {
+  auto structType = cast<StructType>(cast<RefType>(ref.getType()).getType());
+  return RefFieldOp::create(builder, loc, ref,
+                            structType.getElements()[index].name);
 }
 
 /// Converts the signature of a function. Every array result is removed and
@@ -138,7 +147,6 @@ struct ConvertFunc : public OpConversionPattern<func::FuncOp> {
                   ConversionPatternRewriter &rewriter) const override {
     const TypeConverter &converter = *getTypeConverter();
     TypeConverter::SignatureConversion conversion(op.getNumArguments());
-    assert(op.getBody().getBlocks().size() == 1);
 
     auto emptyAttrs = rewriter.getDictionaryAttr({});
     auto sretAttrs = rewriter.getDictionaryAttr(
@@ -474,6 +482,96 @@ struct ConvertArrayCreate : public OpConversionPattern<ArrayCreateOp> {
   }
 };
 
+struct ConvertStructCreate : public OpConversionPattern<StructCreateOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StructCreateOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type newType = getTypeConverter()->convertType(op.getType());
+    Value alloc = allocBuffer(newType, rewriter, op.getLoc());
+    for (auto [index, input] : llvm::enumerate(adaptor.getInput())) {
+      Value field = getFieldRef(alloc, index, rewriter, op.getLoc());
+      storeOrCopy(input, field, rewriter, op.getLoc());
+    }
+    rewriter.replaceOp(op, finishBuffer(alloc, rewriter, op.getLoc()));
+    return success();
+  }
+};
+
+/// Read a field of a bufferized struct. Aggregate fields are accessed in place,
+/// since the struct is never modified.
+static Value extractField(Value input, unsigned index, Type fieldType,
+                          const TypeConverter &converter, OpBuilder &builder,
+                          Location loc) {
+  Value field = getFieldRef(input, index, builder, loc);
+  if (isa<RefType>(converter.convertType(fieldType)))
+    return field;
+  return RefLoadOp::create(builder, loc, field);
+}
+
+struct ConvertStructExtract : public OpConversionPattern<StructExtractOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StructExtractOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, extractField(adaptor.getInput(), op.getFieldIndex(),
+                                        op.getType(), *getTypeConverter(),
+                                        rewriter, op.getLoc()));
+    return success();
+  }
+};
+
+struct ConvertStructExplode : public OpConversionPattern<StructExplodeOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StructExplodeOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    SmallVector<Value> fields;
+    for (auto [index, result] : llvm::enumerate(op.getResults()))
+      fields.push_back(extractField(adaptor.getInput(), index, result.getType(),
+                                    *getTypeConverter(), rewriter,
+                                    op.getLoc()));
+    rewriter.replaceOp(op, fields);
+    return success();
+  }
+};
+
+struct ConvertStructInject : public OpConversionPattern<StructInjectOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StructInjectOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    // Copy the input struct before modifying it, since it may still be used.
+    Value dest = cloneRef(adaptor.getInput(), rewriter, op.getLoc());
+    Value field = getFieldRef(dest, op.getFieldIndex(), rewriter, op.getLoc());
+    storeOrCopy(adaptor.getNewValue(), field, rewriter, op.getLoc());
+    rewriter.replaceOp(op, finishBuffer(dest, rewriter, op.getLoc()));
+    return success();
+  }
+};
+
+/// Lowers `ub.poison` of an aggregate to an uninitialized buffer, which holds
+/// an arbitrary value.
+struct ConvertPoison : public OpConversionPattern<ub::PoisonOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(ub::PoisonOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto newType =
+        dyn_cast<RefType>(getTypeConverter()->convertType(op.getType()));
+    if (!newType)
+      return failure();
+    Value alloc = allocBuffer(newType, rewriter, op.getLoc());
+    rewriter.replaceOp(op, finishBuffer(alloc, rewriter, op.getLoc()));
+    return success();
+  }
+};
+
 struct ConvertMux : public OpConversionPattern<comb::MuxOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -539,32 +637,35 @@ struct ConvertUnrealizedConversionCast
 
 } // namespace
 
-/// Replace the unrealized conversion casts between arrays and array references
+/// Replace the unrealized conversion casts between aggregates and references
 /// left behind by the conversion with loads and stores.
 ///
 /// A reference produced by the conversion may be followed by writes that fill
-/// in its contents, such that the array value can only be loaded from it right
-/// before its users. This is valid since a buffer holding a converted array
-/// value is never written again once the converted op has been lowered.
+/// in its contents, such that the aggregate value can only be loaded from it
+/// right before its users. This is valid since a buffer holding a converted
+/// aggregate value is never written again once the converted op has been
+/// lowered.
 static void resolveMaterializations(Operation *root) {
-  SmallVector<UnrealizedConversionCastOp> toArray, toRef;
+  SmallVector<UnrealizedConversionCastOp> toValue, toRef;
   root->walk([&](UnrealizedConversionCastOp op) {
     if (op->getNumOperands() != 1 || op->getNumResults() != 1)
       return;
     Type inputType = op.getOperand(0).getType();
     Type resultType = op.getResult(0).getType();
-    if (isa<RefType>(inputType) && isa<ArrayType>(resultType))
-      toArray.push_back(op);
-    else if (isa<ArrayType>(inputType) && isa<RefType>(resultType))
+    auto inputRefType = dyn_cast<RefType>(inputType);
+    auto resultRefType = dyn_cast<RefType>(resultType);
+    if (inputRefType && inputRefType.getType() == resultType)
+      toValue.push_back(op);
+    else if (resultRefType && resultRefType.getType() == inputType)
       toRef.push_back(op);
   });
 
   OpBuilder builder(root->getContext());
   DenseSet<Operation *> erased;
-  for (auto cast : toArray) {
+  for (auto cast : toValue) {
     Value ref = cast.getOperand(0);
     for (OpOperand &use : llvm::make_early_inc_range(cast->getUses())) {
-      // Turning the array back into a reference yields the original reference.
+      // Turning the value back into a reference yields the original reference.
       auto user = dyn_cast<UnrealizedConversionCastOp>(use.getOwner());
       if (user && user->getNumResults() == 1 &&
           user.getResult(0).getType() == ref.getType()) {
@@ -603,10 +704,11 @@ void LowerAggregatesPass::runOnOperation() {
   // Aggregate values are immutable borrows of their buffers.
   converter.addConversion(
       [](ArrayType type) { return RefType::get(type, RefKind::Readonly); });
+  converter.addConversion(
+      [](StructType type) { return RefType::get(type, RefKind::Readonly); });
 
-  // Arrays within structs or unions use !hw.array values.
-  target.addLegalOp<StructCreateOp, StructInjectOp, StructExtractOp,
-                    StructExplodeOp, UnionCreateOp, UnionExtractOp>();
+  // Unions are not bufferized. They are stored as opaque values inside buffers.
+  target.addLegalOp<UnionCreateOp, UnionExtractOp>();
   target.markUnknownOpDynamicallyLegal(
       [&](Operation *op) { return converter.isLegal(op); });
   target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp func) {
@@ -633,8 +735,10 @@ void LowerAggregatesPass::runOnOperation() {
   DenseMap<ConvertAggregateConstant::GlobalKey, RefGlobalOp> globals;
   patterns.add<ConvertFunc, ConvertCall, ConvertArrayGet, ConvertArrayInject,
                ConvertArraySlice, ConvertArrayConcat, ConvertArrayCreate,
-               ConvertMux, ConvertRefLoad, ConvertRefStore,
-               ConvertUnrealizedConversionCast>(converter, &getContext());
+               ConvertMux, ConvertPoison, ConvertRefLoad, ConvertRefStore,
+               ConvertStructCreate, ConvertStructExtract, ConvertStructExplode,
+               ConvertStructInject, ConvertUnrealizedConversionCast>(
+      converter, &getContext());
   patterns.add<ConvertReturn>(converter, &getContext(), originalTypes);
   patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
                                          globals);
