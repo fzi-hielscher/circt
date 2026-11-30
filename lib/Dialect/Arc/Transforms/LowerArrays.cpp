@@ -9,6 +9,7 @@
 #include <cassert>
 #include <utility>
 
+#include "circt/Dialect/Arc/ArcAttributes.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "circt/Dialect/Arc/ArcTypes.h"
@@ -77,6 +78,16 @@ Value cloneRef(Value ref, OpBuilder &builder, Location loc) {
   return alloc;
 }
 
+/// Return whether a function result of type `type`, converted to `newType`, is
+/// returned through a buffer allocated by the caller. This is the case for all
+/// arrays converted to references. Nested arrays are not converted.
+static bool isSRetResult(Type type, Type newType) {
+  return isa<ArrayType>(type) && isa<RefType>(newType);
+}
+
+/// Converts the signature of a function. Every array result is removed and
+/// replaced by a leading argument marked with `arc.sret`, holding a buffer
+/// allocated by the caller that the function writes the result to.
 struct ConvertFunc : public OpConversionPattern<func::FuncOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -85,24 +96,37 @@ struct ConvertFunc : public OpConversionPattern<func::FuncOp> {
                   ConversionPatternRewriter &rewriter) const override {
     const TypeConverter &converter = *getTypeConverter();
     TypeConverter::SignatureConversion conversion(op.getNumArguments());
-
-    SmallVector<Type> newArgTypes;
-    SmallVector<Type> newResultTypes;
     assert(op.getBody().getBlocks().size() == 1);
 
-    // Any array-typed results become parameters.
-    Operation *ret = op.getBody().front().getTerminator();
-    for (Value result : ret->getOperands()) {
-      if (isa<ArrayType>(result.getType())) {
-        Type newType = converter.convertType(result.getType());
+    auto emptyAttrs = rewriter.getDictionaryAttr({});
+    auto sretAttrs = rewriter.getDictionaryAttr(
+        rewriter.getNamedAttr(kSRetAttrName, rewriter.getUnitAttr()));
+    SmallVector<Type> newArgTypes;
+    SmallVector<Attribute> newArgAttrs;
+    SmallVector<Type> newResultTypes;
+    SmallVector<Attribute> newResultAttrs;
+
+    for (auto [index, type] : llvm::enumerate(op.getResultTypes())) {
+      Type newType = converter.convertType(type);
+      if (!newType)
+        return failure();
+      auto attrs = op.getResultAttrDict(index);
+      if (isSRetResult(type, newType)) {
         conversion.addInputs(newType);
         newArgTypes.push_back(newType);
+        newArgAttrs.push_back(sretAttrs);
+      } else {
+        newResultTypes.push_back(newType);
+        newResultAttrs.push_back(attrs ? attrs : emptyAttrs);
       }
     }
-
-    if (failed(converter.convertTypes(op.getArgumentTypes(), newArgTypes)) ||
-        failed(converter.convertTypes(op.getResultTypes(), newResultTypes))) {
-      return failure();
+    for (auto [index, type] : llvm::enumerate(op.getArgumentTypes())) {
+      Type newType = converter.convertType(type);
+      if (!newType)
+        return failure();
+      auto attrs = op.getArgAttrDict(index);
+      newArgTypes.push_back(newType);
+      newArgAttrs.push_back(attrs ? attrs : emptyAttrs);
     }
 
     if (failed(converter.convertSignatureArgs(op.getArgumentTypes(),
@@ -114,27 +138,39 @@ struct ConvertFunc : public OpConversionPattern<func::FuncOp> {
 
     rewriter.modifyOpInPlace(op, [&] {
       op.setType(FunctionType::get(getContext(), newArgTypes, newResultTypes));
+      op.setAllArgAttrs(newArgAttrs);
+      op.setAllResultAttrs(newResultAttrs);
     });
 
     return success();
   }
 };
 
+/// Copies every returned array into its sret buffer and removes it from the
+/// returned values.
 struct ConvertReturn : public OpConversionPattern<func::ReturnOp> {
-  using OpConversionPattern::OpConversionPattern;
+  ConvertReturn(const TypeConverter &typeConverter, MLIRContext *context,
+                const DenseMap<Operation *, FunctionType> &originalTypes)
+      : OpConversionPattern(typeConverter, context),
+        originalTypes(originalTypes) {}
 
   LogicalResult
   matchAndRewrite(func::ReturnOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    // Copy every returned array into its sret buffer and return the buffer.
-    func::FuncOp func = op->getParentOfType<func::FuncOp>();
-    int sretIndex = 0;
+    // The uses of the original operands may already have been replaced, so the
+    // operands that are returned through sret buffers are identified based on
+    // the function's original signature.
+    auto func = op->getParentOfType<func::FuncOp>();
+    auto originalResultTypes = originalTypes.at(func).getResults();
+    unsigned sretIndex = 0;
     SmallVector<Value> newOperands;
-    for (Value operand : adaptor.getOperands()) {
-      if (isa<RefType>(operand.getType())) {
+    for (auto [type, operand] :
+         llvm::zip_equal(originalResultTypes, adaptor.getOperands())) {
+      if (isSRetResult(type, getTypeConverter()->convertType(type))) {
         Value arg = func.getArgument(sretIndex++);
+        assert(func.getArgAttr(cast<BlockArgument>(arg).getArgNumber(),
+                               kSRetAttrName));
         RefCopyOp::create(rewriter, op.getLoc(), arg, operand);
-        newOperands.push_back(arg);
       } else {
         newOperands.push_back(operand);
       }
@@ -142,8 +178,12 @@ struct ConvertReturn : public OpConversionPattern<func::ReturnOp> {
     rewriter.modifyOpInPlace(op, [&] { op->setOperands(newOperands); });
     return success();
   }
+
+  const DenseMap<Operation *, FunctionType> &originalTypes;
 };
 
+/// Allocates a buffer for every array result of a call and passes it to the
+/// callee. The buffers replace the array results of the call.
 struct ConvertCall : public OpConversionPattern<func::CallOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -151,29 +191,32 @@ struct ConvertCall : public OpConversionPattern<func::CallOp> {
   matchAndRewrite(func::CallOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     SmallVector<Value> newOperands;
-    for (Type resultType : op.getResultTypes()) {
-      auto arrayType = dyn_cast<ArrayType>(resultType);
-      if (!arrayType)
-        continue;
-      Value alloc = RefAllocOp::create(rewriter, op.getLoc(),
-                                       RefType::get(arrayType, RefKind::Local));
-      newOperands.push_back(alloc);
+    SmallVector<Type> newResultTypes;
+    SmallVector<Value> replacements;
+    for (Type type : op.getResultTypes()) {
+      Type newType = getTypeConverter()->convertType(type);
+      if (!newType)
+        return failure();
+      if (isSRetResult(type, newType)) {
+        Value alloc = RefAllocOp::create(rewriter, op.getLoc(), newType);
+        newOperands.push_back(alloc);
+        replacements.push_back(alloc);
+      } else {
+        newResultTypes.push_back(newType);
+        replacements.push_back({});
+      }
     }
-    for (Value operand : adaptor.getOperands()) {
-      newOperands.push_back(operand);
-    }
-
-    SmallVector<Type> resultTypes;
-    if (failed(getTypeConverter()->convertTypes(op.getResultTypes(),
-                                                resultTypes))) {
-      return failure();
-    }
+    llvm::append_range(newOperands, adaptor.getOperands());
 
     auto newCall = func::CallOp::create(rewriter, op.getLoc(), op.getCallee(),
-                                        resultTypes, newOperands);
+                                        newResultTypes, newOperands);
     newCall->setDiscardableAttrs(op->getDiscardableAttrDictionary());
 
-    rewriter.replaceOp(op, newCall);
+    auto newResults = newCall.getResults().begin();
+    for (auto &replacement : replacements)
+      if (!replacement)
+        replacement = *newResults++;
+    rewriter.replaceOp(op, replacements);
     return success();
   }
 };
@@ -473,12 +516,20 @@ void LowerArraysPass::runOnOperation() {
     return converter.isLegal(op.getValue().getType());
   });
 
+  // Remember the original function signatures. The conversion of the returns
+  // needs them to know which values are returned through sret buffers.
+  DenseMap<Operation *, FunctionType> originalTypes;
+  getOperation().walk([&](func::FuncOp func) {
+    originalTypes.insert({func, func.getFunctionType()});
+  });
+
   SymbolTable symbolTable(getOperation());
   DenseMap<ConvertAggregateConstant::GlobalKey, RefGlobalOp> globals;
-  patterns.add<ConvertFunc, ConvertReturn, ConvertCall, ConvertArrayGet,
-               ConvertArrayInject, ConvertArraySlice, ConvertArrayConcat,
-               ConvertArrayCreate, ConvertMux, ConvertRefLoad, ConvertRefStore,
+  patterns.add<ConvertFunc, ConvertCall, ConvertArrayGet, ConvertArrayInject,
+               ConvertArraySlice, ConvertArrayConcat, ConvertArrayCreate,
+               ConvertMux, ConvertRefLoad, ConvertRefStore,
                ConvertUnrealizedConversionCast>(converter, &getContext());
+  patterns.add<ConvertReturn>(converter, &getContext(), originalTypes);
   patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
                                          globals);
 

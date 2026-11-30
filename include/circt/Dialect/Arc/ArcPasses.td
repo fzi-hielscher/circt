@@ -238,6 +238,12 @@ def LowerArrays : Pass<"arc-lower-arrays", "mlir::ModuleOp"> {
     The conversion is naive: every array value gets a fresh buffer, and copies
     are made wherever a value is handed from one buffer to another. Removing
     unnecessary buffers and copies is left to `arc-optimize-buffers`.
+
+    Array results of functions are returned through buffers allocated by the
+    caller. Each such result is removed from the function's results and
+    replaced by a leading argument marked with `arc.sret`, which the function
+    writes the result to. At call sites, the buffer passed for a result
+    replaces the result.
   }];
   let dependentDialects = ["arc::ArcDialect"];
 }
@@ -246,8 +252,8 @@ def OptimizeBuffers : Pass<"arc-optimize-buffers", "mlir::ModuleOp"> {
   let summary = "Remove unnecessary buffers and copies";
   let description = [{
     Optimizes the buffers created by `arc-lower-arrays`. A freshly allocated
-    buffer that is only copied into a function's sret buffer before returning
-    is replaced by the sret buffer.
+    buffer that is only copied into one of a function's `arc.sret` arguments
+    before returning is replaced by that argument.
   }];
   let dependentDialects = ["arc::ArcDialect"];
 }

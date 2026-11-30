@@ -10,6 +10,7 @@
 #include "circt/Conversion/CombToArith.h"
 #include "circt/Conversion/CombToLLVM.h"
 #include "circt/Conversion/HWToLLVM.h"
+#include "circt/Dialect/Arc/ArcAttributes.h"
 #include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcTypes.h"
@@ -1297,6 +1298,17 @@ struct LowerArcToLLVMPass
 } // namespace
 
 void LowerArcToLLVMPass::runOnOperation() {
+  // An sret buffer does not alias any other argument of its function. Tell LLVM
+  // about it, since the Arc attribute is not carried over into LLVM IR.
+  auto sretName = StringAttr::get(&getContext(), kSRetAttrName);
+  auto noaliasName =
+      StringAttr::get(&getContext(), LLVM::LLVMDialect::getNoAliasAttrName());
+  getOperation().walk([&](func::FuncOp func) {
+    for (unsigned i = 0, e = func.getNumArguments(); i < e; ++i)
+      if (func.removeArgAttr(i, sretName))
+        func.setArgAttr(i, noaliasName, UnitAttr::get(&getContext()));
+  });
+
   // Collect the symbols in the root op such that the HW-to-LLVM lowering can
   // create LLVM globals with non-colliding names.
   Namespace globals;

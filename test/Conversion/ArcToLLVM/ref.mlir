@@ -141,4 +141,12 @@ func.func @Mux(%arg0: !arc.ref<!hw.array<2xi32>, local>, %arg1: !arc.ref<!hw.arr
   return %0 : !arc.ref<!hw.array<2xi32>, local>
 }
 
+// An sret buffer does not alias any other argument.
+// CHECK-LABEL: llvm.func @SRet
+// CHECK-SAME: (%arg0: !llvm.ptr {llvm.dereferenceable = 8 : i64, llvm.noalias}, %arg1: !llvm.ptr {llvm.dereferenceable = 8 : i64})
+func.func @SRet(%arg0: !arc.ref<!hw.array<2xi32>, local> {arc.sret}, %arg1: !arc.ref<!hw.array<2xi32>, local>) {
+  arc.ref.copy %arg0, %arg1 : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>
+  return
+}
+
 }

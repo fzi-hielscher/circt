@@ -11,6 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/Arc/ArcAttributes.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -31,14 +32,20 @@ using namespace circt;
 using namespace arc;
 
 namespace {
-// Identifies a return of an sret buffer that was filled by copying a freshly
-// allocated buffer into it. Replaces the allocated buffer with the sret buffer
-// and removes the copy.
+/// Identifies a function that fills one of its sret buffers by copying a
+/// freshly allocated buffer into it right before returning. Replaces the
+/// allocated buffer with the sret buffer and removes the copy.
+///
+/// The sret buffer is not read before the copy and does not alias any other
+/// argument, so writing to it early does not change the function's behavior.
 struct OptimizeReturnOfAlloc : public OpRewritePattern<func::ReturnOp> {
   using OpRewritePattern::OpRewritePattern;
 
   LogicalResult matchAndRewrite(func::ReturnOp op,
                                 PatternRewriter &rewriter) const override {
+    auto func = dyn_cast<func::FuncOp>(op->getParentOp());
+    if (!func)
+      return failure();
     bool changed = false;
 
     // The copies into the sret buffers immediately precede the return.
@@ -48,15 +55,14 @@ struct OptimizeReturnOfAlloc : public OpRewritePattern<func::ReturnOp> {
         break;
       prev = prev->getPrevNode();
 
-      // The destination must be an sret buffer only used by the copy and the
-      // return, and the source must be an allocated buffer.
+      // The destination must be an sret buffer only used by the copy, and the
+      // source must be a buffer allocated in the same block.
       auto arg = dyn_cast<BlockArgument>(copy.getDest());
       if (!arg || arg.getOwner() != op->getBlock() ||
-          !llvm::all_of(arg.getUsers(), [&](Operation *user) {
-            return user == copy || user == op;
-          }))
+          !func.getArgAttr(arg.getArgNumber(), kSRetAttrName) ||
+          !arg.hasOneUse())
         continue;
-      auto alloc = getDefiningAlloc(copy.getSource());
+      auto alloc = copy.getSource().getDefiningOp<RefAllocOp>();
       if (!alloc || alloc->getBlock() != op->getBlock())
         continue;
 
@@ -66,21 +72,6 @@ struct OptimizeReturnOfAlloc : public OpRewritePattern<func::ReturnOp> {
       changed = true;
     }
     return success(changed);
-  }
-
-  /// Return the allocation that provides the buffer referenced by `ref`. Looks
-  /// through calls, which return the sret buffers passed to them.
-  static RefAllocOp getDefiningAlloc(Value ref) {
-    if (auto call = ref.getDefiningOp<func::CallOp>()) {
-      // The sret buffers are passed as the leading operands, one for each
-      // returned reference.
-      unsigned resultNumber = cast<OpResult>(ref).getResultNumber();
-      unsigned sretIndex = llvm::count_if(
-          call.getResults().take_front(resultNumber),
-          [](Value result) { return isa<RefType>(result.getType()); });
-      ref = call.getOperand(sretIndex);
-    }
-    return ref.getDefiningOp<RefAllocOp>();
   }
 };
 

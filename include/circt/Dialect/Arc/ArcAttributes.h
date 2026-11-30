@@ -17,4 +17,16 @@
 #define GET_ATTRDEF_CLASSES
 #include "circt/Dialect/Arc/ArcAttributes.h.inc"
 
+namespace circt {
+namespace arc {
+
+/// Unit attribute on a function argument that holds a buffer allocated by the
+/// caller for the function to write one of its results to. The buffer is not
+/// read by the function before it is written, and does not alias any other
+/// argument.
+inline constexpr llvm::StringLiteral kSRetAttrName = "arc.sret";
+
+} // namespace arc
+} // namespace circt
+
 #endif // CIRCT_DIALECT_ARC_ARCATTRIBUTES_H
