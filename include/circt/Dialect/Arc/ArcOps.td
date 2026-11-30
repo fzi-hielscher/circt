@@ -1365,6 +1365,24 @@ def RefAllocOp : ArcOp<"ref.alloc"> {
   let hasVerifier = 1;
 }
 
+def RefDeallocOp : ArcOp<"ref.dealloc"> {
+  let summary = "deallocate a buffer";
+  let description = [{
+    Ends the lifetime of a buffer allocated by `arc.ref.alloc`. The operand
+    must be the result of the allocation itself. No reference to the buffer may
+    be used afterwards. Each execution of an `arc.ref.alloc` that has
+    deallocations must be followed by exactly one execution of a deallocation.
+
+    Deallocations are inserted by the `arc-insert-ref-deallocs` pass, which
+    also guarantees that a buffer is dead before its allocation is executed
+    again. This allows the allocation to be placed in a fixed stack slot.
+  }];
+  let arguments = (ins
+    Arg<RefType, "", [MemFree<AutomaticAllocationScopeResource>]>:$ref);
+  let assemblyFormat = "$ref attr-dict `:` qualified(type($ref))";
+  let hasVerifier = 1;
+}
+
 def RefArrayElementOp : ArcOp<"ref.array_element", [
   Pure,
   TypesMatchWith<"result references the array's element type",

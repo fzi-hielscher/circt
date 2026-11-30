@@ -243,12 +243,13 @@ def LowerAggregates : Pass<"arc-lower-aggregates", "mlir::ModuleOp"> {
 
     The `readonly` kind only forbids writes through the reference itself. That
     the memory behind an aggregate value does not change while the value is in
-    use is an invariant of how this pass constructs the IR: buffers are
-    finished before they are used as values, and aggregates read from the model
-    state are copied into fresh buffers. The conversion is naive: every
-    aggregate value gets a fresh buffer, and copies are made wherever a value
-    is handed from one buffer to another. Removing unnecessary buffers and
-    copies is left to `arc-optimize-buffers`.
+    use is an invariant of how this pass and `arc-insert-ref-deallocs`
+    construct the IR: buffers are finished before they are used as values,
+    aggregates read from the model state are copied into fresh buffers, and
+    merge slots are only overwritten once the previous value is dead. The conversion is
+    naive: every aggregate value gets a fresh buffer, and copies are made
+    wherever a value is handed from one buffer to another. Removing
+    unnecessary buffers and copies is left to `arc-optimize-buffers`.
 
     Aggregate results of functions are returned through buffers allocated by
     the caller. Each such result is removed from the function's results and
@@ -266,6 +267,34 @@ def LowerAggregates : Pass<"arc-lower-aggregates", "mlir::ModuleOp"> {
     "arc::ArcDialect", "comb::CombDialect", "hw::HWDialect",
     "mlir::arith::ArithDialect", "mlir::scf::SCFDialect"
   ];
+}
+
+def InsertRefDeallocs : Pass<"arc-insert-ref-deallocs", "mlir::ModuleOp"> {
+  let summary = "Insert deallocations for buffers allocated by arc.ref.alloc";
+  let description = [{
+    Places an `arc.ref.dealloc` at every point where a buffer allocated by
+    `arc.ref.alloc` becomes dead, such that every executed allocation is
+    deallocated exactly once.
+
+    `local` and `readonly` references merged by control flow (block arguments
+    of non-entry blocks, `scf.if` results, and `scf.for` iteration arguments)
+    are first given dedicated buffers. The buffers are allocated in the
+    immediate dominator of a merging block, or right before a merging `scf`
+    op, such that they dominate the merge without being live longer than
+    necessary. The incoming values are copied into these buffers. Afterwards,
+    every buffer reaching a use is allocated in a block dominating that use,
+    and its lifetime can be determined statically. References to the model
+    state point into memory not owned by the function and are left alone.
+
+    The pass fails if a buffer would still be live when its allocation is
+    executed again, for example in a loop. Hence each allocation with
+    deallocations can be placed in a single stack slot.
+
+    This pass expects that buffers are never returned from a function, which
+    `arc-lower-aggregates` guarantees: aggregate results are written to
+    buffers allocated by the caller.
+  }];
+  let dependentDialects = ["arc::ArcDialect", "mlir::cf::ControlFlowDialect"];
 }
 
 def OptimizeBuffers : Pass<"arc-optimize-buffers", "mlir::ModuleOp"> {

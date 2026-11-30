@@ -61,6 +61,14 @@ func.func @AllocNotLocal() {
 
 // -----
 
+func.func @DeallocNotAlloc(%arg0: !arc.ref<i32, local>) {
+  // expected-error @below {{operand must be defined by an `arc.ref.alloc`}}
+  arc.ref.dealloc %arg0 : !arc.ref<i32, local>
+  return
+}
+
+// -----
+
 func.func @ZeroReadonly(%arg0: !arc.ref<i32, readonly>) {
   // expected-error @below {{cannot write through a readonly reference}}
   arc.ref.zero %arg0 : !arc.ref<i32, readonly>

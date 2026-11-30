@@ -15,6 +15,10 @@ func.func @Refs(%arg0: !arc.ref<!hw.array<4xi32>, state>, %arg1: index, %arg2: i
   arc.ref.copy %0, %arg0 : !arc.ref<!hw.array<4xi32>, local>, !arc.ref<!hw.array<4xi32>, state>
   // CHECK: arc.ref.zero [[A]] : !arc.ref<!hw.array<4xi32>, local>
   arc.ref.zero %0 : !arc.ref<!hw.array<4xi32>, local>
+  // CHECK: [[D:%.+]] = arc.ref.alloc : !arc.ref<i32, local>
+  %d = arc.ref.alloc : !arc.ref<i32, local>
+  // CHECK: arc.ref.dealloc [[D]] : !arc.ref<i32, local>
+  arc.ref.dealloc %d : !arc.ref<i32, local>
   // CHECK: [[E:%.+]] = arc.ref.array_element [[A]][%arg1] : !arc.ref<!hw.array<4xi32>, local>
   %2 = arc.ref.array_element %0[%arg1] : !arc.ref<!hw.array<4xi32>, local>
   // CHECK: arc.ref.store %arg2, [[E]] : !arc.ref<i32, local>

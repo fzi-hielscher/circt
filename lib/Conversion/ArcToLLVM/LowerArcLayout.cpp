@@ -222,6 +222,11 @@ static hw::ArrayType getArrayType(Type type) {
   return cast<hw::ArrayType>(cast<RefType>(type).getType());
 }
 
+/// Lowers `arc.ref.alloc` to an `llvm.alloca`. Allocations with deallocations
+/// are guaranteed to be dead before they execute again. They are placed in the
+/// entry block of the enclosing function as static allocas, and their lifetime
+/// is marked with lifetime intrinsics. This keeps allocations in loops from
+/// growing the stack. Other allocations remain in place.
 struct RefAllocOpLowering : public ArcLayoutPattern<RefAllocOp> {
   using ArcLayoutPattern::ArcLayoutPattern;
 
@@ -229,11 +234,36 @@ struct RefAllocOpLowering : public ArcLayoutPattern<RefAllocOp> {
   matchAndRewrite(RefAllocOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Type type = op.getType().getType();
+    bool hasDeallocs =
+        llvm::any_of(op->getUsers(), llvm::IsaPred<RefDeallocOp>);
+
+    OpBuilder::InsertionGuard guard(rewriter);
+    if (hasDeallocs) {
+      auto *function = op->getParentWithTrait<OpTrait::IsIsolatedFromAbove>();
+      rewriter.setInsertionPointToStart(&function->getRegion(0).front());
+    }
     auto size = LLVM::ConstantOp::create(
         rewriter, op.getLoc(), rewriter.getI64Type(), getTypeSize(type));
-    rewriter.replaceOpWithNewOp<LLVM::AllocaOp>(
-        op, LLVM::LLVMPointerType::get(getContext()), rewriter.getI8Type(),
-        size, getTypeAlignment(type));
+    auto alloca = LLVM::AllocaOp::create(
+        rewriter, op.getLoc(), LLVM::LLVMPointerType::get(getContext()),
+        rewriter.getI8Type(), size, getTypeAlignment(type));
+
+    if (hasDeallocs) {
+      rewriter.setInsertionPoint(op);
+      LLVM::LifetimeStartOp::create(rewriter, op.getLoc(), alloca);
+    }
+    rewriter.replaceOp(op, alloca);
+    return success();
+  }
+};
+
+struct RefDeallocOpLowering : public ArcLayoutPattern<RefDeallocOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefDeallocOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOpWithNewOp<LLVM::LifetimeEndOp>(op, adaptor.getRef());
     return success();
   }
 };
@@ -577,9 +607,10 @@ void LowerArcLayoutPass::runOnOperation() {
 
   ConversionTarget target(getContext());
   target.markUnknownOpDynamicallyLegal([](Operation *) { return true; });
-  target.addIllegalOp<RefAllocOp, RefArrayElementOp, RefArraySliceOp, RefCopyOp,
-                      RefFieldOp, RefGetGlobalOp, RefGlobalOp, RefKindCastOp,
-                      RefLoadOp, RefStoreOp, RefZeroOp>();
+  target.addIllegalOp<RefAllocOp, RefArrayElementOp, RefDeallocOp,
+                      RefArraySliceOp, RefCopyOp, RefFieldOp, RefGetGlobalOp,
+                      RefGlobalOp, RefKindCastOp, RefLoadOp, RefStoreOp,
+                      RefZeroOp>();
   // Casts from array references to LLVM arrays load the array. These are
   // inserted by the InsertRuntime pass.
   target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([](Operation *op) {
@@ -597,6 +628,7 @@ void LowerArcLayoutPass::runOnOperation() {
     RefArrayElementOpLowering,
     RefArraySliceOpLowering,
     RefCopyOpLowering,
+    RefDeallocOpLowering,
     RefFieldOpLowering,
     RefGlobalOpLowering,
     RefLoadOpLowering,

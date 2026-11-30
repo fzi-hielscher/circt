@@ -67,6 +67,27 @@ func.func @Copy(%arg0: !arc.ref<!hw.array<2xi32>, local>, %arg1: !arc.ref<!hw.ar
   return
 }
 
+// Allocations with deallocations become static allocas in the entry block, with
+// lifetime markers in place of the original allocation and deallocation.
+// CHECK-LABEL: @AllocDealloc
+// CHECK-NEXT:   %[[C2:.*]] = llvm.mlir.constant(2 : i64)
+// CHECK-NEXT:   %[[A:.*]] = llvm.alloca %[[C2]] x i8 {alignment = 2 : i64}
+// CHECK-NEXT:   llvm.cond_br %arg0, ^[[BB1:.+]], ^[[BB2:.+]]
+// CHECK-NEXT: ^[[BB1]]:
+// CHECK-NEXT:   llvm.intr.lifetime.start %[[A]]
+// CHECK-NEXT:   llvm.store %arg1, %[[A]]
+// CHECK-NEXT:   llvm.intr.lifetime.end %[[A]]
+func.func @AllocDealloc(%arg0: i1, %arg1: i16) {
+  cf.cond_br %arg0, ^bb1, ^bb2
+^bb1:
+  %0 = arc.ref.alloc : !arc.ref<i16, local>
+  arc.ref.store %arg1, %0 : !arc.ref<i16, local>
+  arc.ref.dealloc %0 : !arc.ref<i16, local>
+  cf.br ^bb2
+^bb2:
+  return
+}
+
 // CHECK-LABEL: @Zero
 // CHECK-NEXT: %[[ZERO:.*]] = llvm.mlir.constant(0 : i8)
 // CHECK-NEXT: %[[C8:.*]] = llvm.mlir.constant(8 : i64)

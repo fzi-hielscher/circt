@@ -986,6 +986,16 @@ LogicalResult RefCopyOp::verify() {
 }
 
 //===----------------------------------------------------------------------===//
+// RefDeallocOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefDeallocOp::verify() {
+  if (!getRef().getDefiningOp<RefAllocOp>())
+    return emitOpError("operand must be defined by an `arc.ref.alloc`");
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
 // RefZeroOp
 //===----------------------------------------------------------------------===//
 

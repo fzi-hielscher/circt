@@ -9,6 +9,7 @@ add_circt_dialect_library(CIRCTArcTransforms
   InferMemories.cpp
   InferStateProperties.cpp
   InlineArcs.cpp
+  InsertRefDeallocs.cpp
   InsertRuntime.cpp
   LatencyRetiming.cpp
   LowerAggregates.cpp
