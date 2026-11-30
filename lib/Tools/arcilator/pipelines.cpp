@@ -167,7 +167,7 @@ void circt::populateArcLayoutLoweringPipeline(OpPassManager &pm,
     pm.addPass(createInsertRuntime(opts));
   }
   if (options.bufferizeArrays) {
-    pm.addPass(createLowerArrays());
+    pm.addPass(createLowerAggregates());
     pm.addPass(createOptimizeBuffers());
   }
   pm.addPass(createInferContext());

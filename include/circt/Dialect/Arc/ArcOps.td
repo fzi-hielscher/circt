@@ -1374,9 +1374,11 @@ def RefArrayElementOp : ArcOp<"ref.array_element", [
 ]> {
   let summary = "reference an element of an array";
   let description = [{
-    Returns a reference to the element at `index` of the referenced array. If
-    the index is out of bounds, the result references an unspecified element of
-    the array. It never references memory outside the array.
+    Returns a reference to the element at `index` of the referenced array. The
+    index is not checked. If it is out of bounds, the result is an
+    out-of-bounds reference, and accessing memory through it, or through any
+    view derived from it, is undefined behavior. Producers must guard accesses
+    whose index may be out of bounds.
   }];
   let arguments = (ins ArrayRefType:$input, Index:$index);
   let results = (outs RefType:$result);
@@ -1428,10 +1430,10 @@ def RefArraySliceOp : ArcOp<"ref.array_slice", [Pure]> {
   let summary = "reference a slice of an array";
   let description = [{
     Returns a reference to the sub-array of the referenced array that starts at
-    `lowIndex`. The number of elements is given by the result type. If the
-    slice extends beyond the end of the input, the result references an
-    unspecified slice of the array. It never references memory outside the
-    array.
+    `lowIndex`. The number of elements is given by the result type. The index
+    is not checked. If the slice extends beyond the end of the input, the
+    result is a (partially) out-of-bounds reference, and accessing memory
+    through it, or through any view derived from it, is undefined behavior.
   }];
   let arguments = (ins ArrayRefType:$input, Index:$lowIndex);
   let results = (outs ArrayRefType:$result);
@@ -1497,6 +1499,18 @@ def RefCopyOp : ArcOp<"ref.copy"> {
     $dest `,` $source attr-dict `:`
     qualified(type($dest)) `,` qualified(type($source))
   }];
+  let hasVerifier = 1;
+}
+
+def RefZeroOp : ArcOp<"ref.zero"> {
+  let summary = "fill a value in memory with zero bytes";
+  let description = [{
+    Sets all bytes of the value referenced by `ref` to zero. This is the zero
+    value for integers, and for arrays and structs of integers. Variants are
+    valueless afterwards.
+  }];
+  let arguments = (ins Arg<RefType, "", [MemWrite]>:$ref);
+  let assemblyFormat = "$ref attr-dict `:` qualified(type($ref))";
   let hasVerifier = 1;
 }
 

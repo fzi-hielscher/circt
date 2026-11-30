@@ -126,6 +126,11 @@ def RefType : ArcTypeDef<"Ref"> {
     RefType withType(::mlir::Type type) const {
       return RefType::get(type, getKind());
     }
+
+    /// Return a reference to the same type with a different kind.
+    RefType withKind(RefKind kind) const {
+      return RefType::get(getType(), kind);
+    }
   }];
 }
 

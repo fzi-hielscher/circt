@@ -1,4 +1,4 @@
-//===- LowerArrays.cpp ----------------------------------------------------===//
+//===- LowerAggregates.cpp ------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -18,6 +18,7 @@
 #include "circt/Dialect/HW/HWTypes.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/BuiltinTypes.h"
@@ -28,11 +29,11 @@
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Transforms/DialectConversion.h"
 
-#define DEBUG_TYPE "arc-lower-arrays"
+#define DEBUG_TYPE "arc-lower-aggregates"
 
 namespace circt {
 namespace arc {
-#define GEN_PASS_DEF_LOWERARRAYS
+#define GEN_PASS_DEF_LOWERAGGREGATES
 #include "circt/Dialect/Arc/ArcPasses.h.inc"
 } // namespace arc
 } // namespace circt
@@ -53,9 +54,8 @@ static int getNumElements(Type type) {
 }
 
 namespace {
-struct LowerArraysPass : public arc::impl::LowerArraysBase<LowerArraysPass> {
-  LowerArraysPass() = default;
-  LowerArraysPass(const LowerArraysPass &pass) : LowerArraysPass() {}
+struct LowerAggregatesPass
+    : public arc::impl::LowerAggregatesBase<LowerAggregatesPass> {
 
   void runOnOperation() override;
 };
@@ -69,13 +69,55 @@ Value asIndex(Value value, OpBuilder &builder) {
                                       value);
 }
 
+// Aggregate values are represented by `readonly` references. A value is
+// produced by allocating a `local` buffer, filling it in, and finishing it with
+// a cast to `readonly`. The buffer is never written again afterwards. Buffers
+// written by other operations, such as sret buffers, remain `local`.
+
+/// Allocate a new local buffer for a value of the type referenced by
+/// `refType`.
+static Value allocBuffer(Type refType, OpBuilder &builder, Location loc) {
+  return RefAllocOp::create(
+      builder, loc,
+      RefType::get(cast<RefType>(refType).getType(), RefKind::Local));
+}
+
+/// Finish filling in a buffer and return it as an aggregate value.
+static Value finishBuffer(Value buffer, OpBuilder &builder, Location loc) {
+  auto refType = cast<RefType>(buffer.getType());
+  return RefKindCastOp::create(builder, loc,
+                               refType.withKind(RefKind::Readonly), buffer);
+}
+
 /// Allocate a new local buffer and copy the value referenced by `ref` into it.
-Value cloneRef(Value ref, OpBuilder &builder, Location loc) {
-  auto refType = cast<RefType>(ref.getType());
-  Value alloc = RefAllocOp::create(
-      builder, loc, RefType::get(refType.getType(), RefKind::Local));
+static Value cloneRef(Value ref, OpBuilder &builder, Location loc) {
+  Value alloc = allocBuffer(ref.getType(), builder, loc);
   RefCopyOp::create(builder, loc, alloc, ref);
   return alloc;
+}
+
+/// Write `value` to the memory referenced by `ref`. If the value has been
+/// bufferized itself, it is copied from its buffer.
+static void storeOrCopy(Value value, Value ref, OpBuilder &builder,
+                        Location loc) {
+  if (isa<RefType>(value.getType()))
+    RefCopyOp::create(builder, loc, ref, value);
+  else
+    RefStoreOp::create(builder, loc, value, ref);
+}
+
+/// Return a condition that indicates whether `index` is a valid index into an
+/// array of type `arrayType`, or null if all possible indices are valid.
+static Value getIndexInBounds(OpBuilder &builder, Location loc,
+                              ArrayType arrayType, Value index) {
+  auto numElements = arrayType.getNumElements();
+  auto indexWidth = cast<IntegerType>(index.getType()).getWidth();
+  if (indexWidth < 64 && (uint64_t(1) << indexWidth) <= numElements)
+    return {};
+  auto limit =
+      hw::ConstantOp::create(builder, loc, index.getType(), numElements);
+  return comb::ICmpOp::create(builder, loc, comb::ICmpPredicate::ult, index,
+                              limit);
 }
 
 /// Return whether a function result of type `type`, converted to `newType`, is
@@ -112,6 +154,8 @@ struct ConvertFunc : public OpConversionPattern<func::FuncOp> {
         return failure();
       auto attrs = op.getResultAttrDict(index);
       if (isSRetResult(type, newType)) {
+        // The function writes to the sret buffer.
+        newType = cast<RefType>(newType).withKind(RefKind::Local);
         conversion.addInputs(newType);
         newArgTypes.push_back(newType);
         newArgAttrs.push_back(sretAttrs);
@@ -198,7 +242,7 @@ struct ConvertCall : public OpConversionPattern<func::CallOp> {
       if (!newType)
         return failure();
       if (isSRetResult(type, newType)) {
-        Value alloc = RefAllocOp::create(rewriter, op.getLoc(), newType);
+        Value alloc = allocBuffer(newType, rewriter, op.getLoc());
         newOperands.push_back(alloc);
         replacements.push_back(alloc);
       } else {
@@ -212,10 +256,12 @@ struct ConvertCall : public OpConversionPattern<func::CallOp> {
                                         newResultTypes, newOperands);
     newCall->setDiscardableAttrs(op->getDiscardableAttrDictionary());
 
+    // The buffers written by the callee become the aggregate results.
     auto newResults = newCall.getResults().begin();
     for (auto &replacement : replacements)
-      if (!replacement)
-        replacement = *newResults++;
+      replacement = replacement
+                        ? finishBuffer(replacement, rewriter, op.getLoc())
+                        : *newResults++;
     rewriter.replaceOp(op, replacements);
     return success();
   }
@@ -247,13 +293,10 @@ struct ConvertAggregateConstant
                                    op.getType(), op.getFieldsAttr());
       symbolTable.insert(global);
     }
-    // Copy the constant into a local buffer, since array values are owned by
-    // the IR and may be modified in place.
-    Value constant = RefGetGlobalOp::create(
-        rewriter, op.getLoc(),
-        RefType::get(newType.getType(), RefKind::Readonly),
-        global.getSymNameAttr());
-    rewriter.replaceOp(op, cloneRef(constant, rewriter, op.getLoc()));
+    // Borrow the constant. Aggregate values are never modified, so no copy is
+    // needed.
+    rewriter.replaceOpWithNewOp<RefGetGlobalOp>(op, newType,
+                                                global.getSymNameAttr());
     return success();
   }
 
@@ -261,20 +304,65 @@ struct ConvertAggregateConstant
   DenseMap<GlobalKey, RefGlobalOp> &globals;
 };
 
+/// Lowers `hw.array_get` to an element view. Leaf elements are loaded, and
+/// aggregate elements are accessed in place, since the input array is never
+/// modified. Out-of-bounds reads produce zero.
 struct ConvertArrayGet : public OpConversionPattern<ArrayGetOp> {
   using OpConversionPattern::OpConversionPattern;
 
   LogicalResult
   matchAndRewrite(hw::ArrayGetOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Value index = asIndex(op.getIndex(), rewriter);
-    Value element = RefArrayElementOp::create(rewriter, op.getLoc(),
-                                              adaptor.getInput(), index);
-    rewriter.replaceOpWithNewOp<RefLoadOp>(op, element);
+    auto loc = op.getLoc();
+    Value inBounds =
+        getIndexInBounds(rewriter, loc, op.getInput().getType(), op.getIndex());
+
+    // Leaf elements are loaded unconditionally, which avoids a branch. Since
+    // loading through an out-of-bounds reference is undefined, an
+    // out-of-bounds index is replaced with zero, and the loaded value is
+    // replaced with zero afterwards.
+    if (!isa<RefType>(getTypeConverter()->convertType(op.getType()))) {
+      Value index = op.getIndex();
+      if (inBounds) {
+        Value zero = hw::ConstantOp::create(rewriter, loc, index.getType(), 0);
+        index = comb::MuxOp::create(rewriter, loc, inBounds, index, zero);
+      }
+      Value element = RefArrayElementOp::create(
+          rewriter, loc, adaptor.getInput(), asIndex(index, rewriter));
+      Value value = RefLoadOp::create(rewriter, loc, element);
+      if (inBounds) {
+        Value zero = hw::ConstantOp::create(rewriter, loc, value.getType(), 0);
+        value = comb::MuxOp::create(rewriter, loc, inBounds, value, zero);
+      }
+      rewriter.replaceOp(op, value);
+      return success();
+    }
+
+    // Aggregate elements are used in place if the index is always in bounds.
+    // Otherwise the element is copied into a buffer that is zeroed if the
+    // index is out of bounds. The element is only accessed if it is in bounds.
+    Value element = RefArrayElementOp::create(rewriter, loc, adaptor.getInput(),
+                                              asIndex(op.getIndex(), rewriter));
+    if (!inBounds) {
+      rewriter.replaceOp(op, element);
+      return success();
+    }
+    auto buffer = allocBuffer(element.getType(), rewriter, loc);
+    auto ifOp = scf::IfOp::create(rewriter, loc, inBounds, true);
+    {
+      OpBuilder::InsertionGuard guard(rewriter);
+      rewriter.setInsertionPoint(ifOp.thenYield());
+      RefCopyOp::create(rewriter, loc, buffer, element);
+      rewriter.setInsertionPoint(ifOp.elseYield());
+      RefZeroOp::create(rewriter, loc, buffer);
+    }
+    rewriter.replaceOp(op, finishBuffer(buffer, rewriter, loc));
     return success();
   }
 };
 
+/// Lowers `hw.array_inject` to a copy of the input array with one element
+/// overwritten. Out-of-bounds writes are dropped.
 struct ConvertArrayInject : public OpConversionPattern<ArrayInjectOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -282,12 +370,20 @@ struct ConvertArrayInject : public OpConversionPattern<ArrayInjectOp> {
   matchAndRewrite(ArrayInjectOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     // Copy the input array before modifying it, since it may still be used.
-    Value index = asIndex(op.getIndex(), rewriter);
-    Value dest = cloneRef(adaptor.getInput(), rewriter, op.getLoc());
-    Value element =
-        RefArrayElementOp::create(rewriter, op.getLoc(), dest, index);
-    RefStoreOp::create(rewriter, op.getLoc(), adaptor.getElement(), element);
-    rewriter.replaceOp(op, dest);
+    auto loc = op.getLoc();
+    Value dest = cloneRef(adaptor.getInput(), rewriter, loc);
+    {
+      OpBuilder::InsertionGuard guard(rewriter);
+      if (auto inBounds = getIndexInBounds(
+              rewriter, loc, op.getInput().getType(), op.getIndex())) {
+        auto ifOp = scf::IfOp::create(rewriter, loc, inBounds, false);
+        rewriter.setInsertionPoint(ifOp.thenYield());
+      }
+      Value index = asIndex(op.getIndex(), rewriter);
+      Value element = RefArrayElementOp::create(rewriter, loc, dest, index);
+      storeOrCopy(adaptor.getElement(), element, rewriter, loc);
+    }
+    rewriter.replaceOp(op, finishBuffer(dest, rewriter, loc));
     return success();
   }
 };
@@ -300,7 +396,26 @@ struct ConvertArraySlice : public OpConversionPattern<ArraySliceOp> {
                   ConversionPatternRewriter &rewriter) const override {
     // Because we're converting from value semantics we can assume that the
     // input buffer is immutable, so we don't need to copy it.
-    Value index = asIndex(op.getLowIndex(), rewriter);
+    //
+    // A slice extending beyond the end of the input is undefined in HW, but
+    // accessing an out-of-bounds reference would be undefined behavior in the
+    // simulation. Clamp the low index such that the slice stays within the
+    // input, unless the index cannot exceed that bound anyway.
+    auto loc = op.getLoc();
+    Value lowIndex = op.getLowIndex();
+    ArrayType inputType = op.getInput().getType();
+    ArrayType resultType = op.getType();
+    uint64_t maxLowIndex =
+        inputType.getNumElements() - resultType.getNumElements();
+    auto indexWidth = cast<IntegerType>(lowIndex.getType()).getWidth();
+    if (indexWidth >= 64 || (uint64_t(1) << indexWidth) - 1 > maxLowIndex) {
+      Value max = hw::ConstantOp::create(rewriter, loc, lowIndex.getType(),
+                                         maxLowIndex);
+      Value inBounds = comb::ICmpOp::create(
+          rewriter, loc, comb::ICmpPredicate::ule, lowIndex, max);
+      lowIndex = comb::MuxOp::create(rewriter, loc, inBounds, lowIndex, max);
+    }
+    Value index = asIndex(lowIndex, rewriter);
     Type destType = getTypeConverter()->convertType(op.getType());
     rewriter.replaceOpWithNewOp<RefArraySliceOp>(op, destType,
                                                  adaptor.getInput(), index);
@@ -315,7 +430,7 @@ struct ConvertArrayConcat : public OpConversionPattern<ArrayConcatOp> {
   matchAndRewrite(ArrayConcatOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Type destType = getTypeConverter()->convertType(op.getType());
-    Value dest = RefAllocOp::create(rewriter, op.getLoc(), destType);
+    Value dest = allocBuffer(destType, rewriter, op.getLoc());
 
     // ArrayConcatOp's operands are ordered from most significant to least
     // significant.
@@ -324,12 +439,14 @@ struct ConvertArrayConcat : public OpConversionPattern<ArrayConcatOp> {
       offset -= getNumElements(operand.getType());
       Value index =
           arith::ConstantIndexOp::create(rewriter, op.getLoc(), offset);
+      auto sliceType =
+          cast<RefType>(operand.getType()).withKind(RefKind::Local);
       Value destSlice = RefArraySliceOp::create(rewriter, op.getLoc(),
-                                                operand.getType(), dest, index);
+                                                sliceType, dest, index);
       RefCopyOp::create(rewriter, op.getLoc(), destSlice, operand);
     }
     assert(offset == 0);
-    rewriter.replaceOp(op, dest);
+    rewriter.replaceOp(op, finishBuffer(dest, rewriter, op.getLoc()));
     return success();
   }
 };
@@ -341,7 +458,7 @@ struct ConvertArrayCreate : public OpConversionPattern<ArrayCreateOp> {
   matchAndRewrite(ArrayCreateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Type newType = getTypeConverter()->convertType(op.getType());
-    Value alloc = RefAllocOp::create(rewriter, op.getLoc(), newType);
+    Value alloc = allocBuffer(newType, rewriter, op.getLoc());
     // ArrayCreateOp's operands are ordered from most significant to least
     // significant.
     auto inputs = adaptor.getInputs();
@@ -350,9 +467,9 @@ struct ConvertArrayCreate : public OpConversionPattern<ArrayCreateOp> {
                                                    inputs.size() - i - 1);
       Value element =
           RefArrayElementOp::create(rewriter, op.getLoc(), alloc, index);
-      RefStoreOp::create(rewriter, op.getLoc(), input, element);
+      storeOrCopy(input, element, rewriter, op.getLoc());
     }
-    rewriter.replaceOp(op, alloc);
+    rewriter.replaceOp(op, finishBuffer(alloc, rewriter, op.getLoc()));
     return success();
   }
 };
@@ -383,7 +500,8 @@ struct ConvertRefLoad : public OpConversionPattern<RefLoadOp> {
                   ConversionPatternRewriter &rewriter) const override {
     if (!isa<RefType>(getTypeConverter()->convertType(op.getType())))
       return failure();
-    rewriter.replaceOp(op, cloneRef(adaptor.getRef(), rewriter, op.getLoc()));
+    Value buffer = cloneRef(adaptor.getRef(), rewriter, op.getLoc());
+    rewriter.replaceOp(op, finishBuffer(buffer, rewriter, op.getLoc()));
     return success();
   }
 };
@@ -466,30 +584,27 @@ static void resolveMaterializations(Operation *root) {
       continue;
     if (!cast->use_empty()) {
       builder.setInsertionPoint(cast);
-      Value alloc = RefAllocOp::create(builder, cast.getLoc(),
-                                       cast.getResult(0).getType());
+      Value alloc =
+          allocBuffer(cast.getResult(0).getType(), builder, cast.getLoc());
       RefStoreOp::create(builder, cast.getLoc(), cast.getOperand(0), alloc);
-      cast.getResult(0).replaceAllUsesWith(alloc);
+      cast.getResult(0).replaceAllUsesWith(
+          finishBuffer(alloc, builder, cast.getLoc()));
     }
     cast.erase();
   }
 }
 
-void LowerArraysPass::runOnOperation() {
+void LowerAggregatesPass::runOnOperation() {
   TypeConverter converter;
   ConversionTarget target(getContext());
   RewritePatternSet patterns(&getContext());
 
   converter.addConversion([](Type type) { return type; });
-  converter.addConversion([&converter](ArrayType type) -> Type {
-    Type newElem = converter.convertType(type.getElementType());
-    // Don't convert nested array types.
-    if (newElem != type.getElementType())
-      return type;
-    return RefType::get(type, RefKind::Local);
-  });
+  // Aggregate values are immutable borrows of their buffers.
+  converter.addConversion(
+      [](ArrayType type) { return RefType::get(type, RefKind::Readonly); });
 
-  // Arrays within structs or unions always use !hw.array.
+  // Arrays within structs or unions use !hw.array values.
   target.addLegalOp<StructCreateOp, StructInjectOp, StructExtractOp,
                     StructExplodeOp, UnionCreateOp, UnionExtractOp>();
   target.markUnknownOpDynamicallyLegal(
@@ -499,15 +614,6 @@ void LowerArraysPass::runOnOperation() {
     return converter.isLegal(fty.getInputs()) &&
            converter.isLegal(fty.getResults());
   });
-  // An ArrayGetOp may legally return an array if the input type was a nested
-  // array. Similarly for ArrayCreateOp and ArrayInjectOp.
-  target.addDynamicallyLegalOp<ArrayGetOp>([&](ArrayGetOp op) {
-    return converter.isLegal(op.getInput().getType());
-  });
-  target.addDynamicallyLegalOp<ArrayCreateOp, ArrayInjectOp>(
-      [&](Operation *op) {
-        return converter.isLegal(op->getResult(0).getType());
-      });
   // References keep their array type. Loads and stores of entire arrays become
   // copies between buffers.
   target.addDynamicallyLegalOp<RefLoadOp>(

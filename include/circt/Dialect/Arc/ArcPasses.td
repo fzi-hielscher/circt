@@ -231,27 +231,46 @@ def LowerCoroutinesPass : Pass<"arc-lower-coroutines", "mlir::ModuleOp"> {
   ];
 }
 
-def LowerArrays : Pass<"arc-lower-arrays", "mlir::ModuleOp"> {
-  let summary = "Lower arrays to buffers accessed through references";
+def LowerAggregates : Pass<"arc-lower-aggregates", "mlir::ModuleOp"> {
+  let summary = "Lower aggregates to buffers accessed through references";
   let description = [{
-    Converts array values to buffers accessed through `!arc.ref` references.
-    The conversion is naive: every array value gets a fresh buffer, and copies
-    are made wherever a value is handed from one buffer to another. Removing
-    unnecessary buffers and copies is left to `arc-optimize-buffers`.
+    Converts aggregate values to buffers accessed through `!arc.ref`
+    references. Aggregates are produced in freshly allocated `local` buffers,
+    which are finished with a cast to `readonly` and never modified afterwards,
+    preserving their value semantics. Aggregate values are thus `readonly`
+    references, which allows them to borrow constants and other buffers.
+    Buffers written by other operations, such as sret buffers, are `local`.
 
-    Array results of functions are returned through buffers allocated by the
-    caller. Each such result is removed from the function's results and
+    The `readonly` kind only forbids writes through the reference itself. That
+    the memory behind an aggregate value does not change while the value is in
+    use is an invariant of how this pass constructs the IR: buffers are
+    finished before they are used as values, and aggregates read from the model
+    state are copied into fresh buffers. The conversion is naive: every
+    aggregate value gets a fresh buffer, and copies are made wherever a value
+    is handed from one buffer to another. Removing unnecessary buffers and
+    copies is left to `arc-optimize-buffers`.
+
+    Aggregate results of functions are returned through buffers allocated by
+    the caller. Each such result is removed from the function's results and
     replaced by a leading argument marked with `arc.sret`, which the function
     writes the result to. At call sites, the buffer passed for a result
     replaces the result.
+
+    Accessing an array element with an out-of-bounds index reads zero, and an
+    out-of-bounds write is dropped.
+
+    Currently only arrays are lowered.
   }];
-  let dependentDialects = ["arc::ArcDialect"];
+  let dependentDialects = [
+    "arc::ArcDialect", "comb::CombDialect", "hw::HWDialect",
+    "mlir::arith::ArithDialect", "mlir::scf::SCFDialect"
+  ];
 }
 
 def OptimizeBuffers : Pass<"arc-optimize-buffers", "mlir::ModuleOp"> {
   let summary = "Remove unnecessary buffers and copies";
   let description = [{
-    Optimizes the buffers created by `arc-lower-arrays`. A freshly allocated
+    Optimizes the buffers created by `arc-lower-aggregates`. A freshly allocated
     buffer that is only copied into one of a function's `arc.sret` arguments
     before returning is replaced by that argument.
   }];

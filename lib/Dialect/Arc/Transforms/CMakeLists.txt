@@ -11,8 +11,8 @@ add_circt_dialect_library(CIRCTArcTransforms
   InlineArcs.cpp
   InsertRuntime.cpp
   LatencyRetiming.cpp
+  LowerAggregates.cpp
   LowerArcsToFuncs.cpp
-  LowerArrays.cpp
   ExtractInitialAndFinalFunctions.cpp
   LowerCoroutines.cpp
   LowerLUT.cpp

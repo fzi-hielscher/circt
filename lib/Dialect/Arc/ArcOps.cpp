@@ -986,6 +986,17 @@ LogicalResult RefCopyOp::verify() {
 }
 
 //===----------------------------------------------------------------------===//
+// RefZeroOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefZeroOp::verify() {
+  if (!getRef().getType().isWritable())
+    return emitOpError("cannot write through a ")
+           << stringifyRefKind(getRef().getType().getKind()) << " reference";
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
 // RefArraySliceOp
 //===----------------------------------------------------------------------===//
 

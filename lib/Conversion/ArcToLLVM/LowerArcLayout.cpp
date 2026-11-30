@@ -248,15 +248,12 @@ struct RefArrayElementOpLowering : public ArcLayoutPattern<RefArrayElementOp> {
     hw::ArrayType arrayType = getArrayType(op.getInput().getType());
     auto i64Ty = rewriter.getI64Type();
 
-    // Clamp the index to the last element to never access memory outside the
-    // array.
-    Value maxIndex = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
-                                              arrayType.getNumElements() - 1);
-    Value index = LLVM::UMinOp::create(rewriter, loc, i64Ty, adaptor.getIndex(),
-                                       maxIndex);
+    // Out-of-bounds indices are not clamped. Accessing memory through an
+    // out-of-bounds reference is undefined behavior.
     Value stride = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
                                             getArrayStride(arrayType));
-    Value offset = LLVM::MulOp::create(rewriter, loc, index, stride);
+    Value offset =
+        LLVM::MulOp::create(rewriter, loc, adaptor.getIndex(), stride);
     rewriter.replaceOp(
         op, createByteOffset(rewriter, loc, adaptor.getInput(), offset));
     return success();
@@ -271,19 +268,14 @@ struct RefArraySliceOpLowering : public ArcLayoutPattern<RefArraySliceOp> {
                   ConversionPatternRewriter &rewriter) const override {
     auto loc = op.getLoc();
     hw::ArrayType inputType = getArrayType(op.getInput().getType());
-    hw::ArrayType resultType = getArrayType(op.getResult().getType());
     auto i64Ty = rewriter.getI64Type();
 
-    // Clamp the low index such that the slice never extends beyond the end of
-    // the input.
-    Value maxLowIndex = LLVM::ConstantOp::create(
-        rewriter, loc, i64Ty,
-        inputType.getNumElements() - resultType.getNumElements());
-    Value lowIndex = LLVM::UMinOp::create(rewriter, loc, i64Ty,
-                                          adaptor.getLowIndex(), maxLowIndex);
+    // Out-of-bounds indices are not clamped. Accessing memory through an
+    // out-of-bounds reference is undefined behavior.
     Value stride = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
                                             getArrayStride(inputType));
-    Value offset = LLVM::MulOp::create(rewriter, loc, lowIndex, stride);
+    Value offset =
+        LLVM::MulOp::create(rewriter, loc, adaptor.getLowIndex(), stride);
     rewriter.replaceOp(
         op, createByteOffset(rewriter, loc, adaptor.getInput(), offset));
     return success();
@@ -357,6 +349,23 @@ struct RefCopyOpLowering : public ArcLayoutPattern<RefCopyOp> {
     // Use a memmove rather than a memcpy since the references may alias.
     rewriter.replaceOpWithNewOp<LLVM::MemmoveOp>(
         op, adaptor.getDest(), adaptor.getSource(), size, /*isVolatile=*/false);
+    return success();
+  }
+};
+
+struct RefZeroOpLowering : public ArcLayoutPattern<RefZeroOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefZeroOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Value zero = LLVM::ConstantOp::create(rewriter, op.getLoc(),
+                                          rewriter.getI8Type(), 0);
+    Value size =
+        LLVM::ConstantOp::create(rewriter, op.getLoc(), rewriter.getI64Type(),
+                                 getTypeSize(op.getRef().getType().getType()));
+    rewriter.replaceOpWithNewOp<LLVM::MemsetOp>(op, adaptor.getRef(), zero,
+                                                size, /*isVolatile=*/false);
     return success();
   }
 };
@@ -570,7 +579,7 @@ void LowerArcLayoutPass::runOnOperation() {
   target.markUnknownOpDynamicallyLegal([](Operation *) { return true; });
   target.addIllegalOp<RefAllocOp, RefArrayElementOp, RefArraySliceOp, RefCopyOp,
                       RefFieldOp, RefGetGlobalOp, RefGlobalOp, RefKindCastOp,
-                      RefLoadOp, RefStoreOp>();
+                      RefLoadOp, RefStoreOp, RefZeroOp>();
   // Casts from array references to LLVM arrays load the array. These are
   // inserted by the InsertRuntime pass.
   target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([](Operation *op) {
@@ -592,7 +601,8 @@ void LowerArcLayoutPass::runOnOperation() {
     RefGlobalOpLowering,
     RefLoadOpLowering,
     RefStoreOpLowering,
-    RefToLLVMArrayOpLowering
+    RefToLLVMArrayOpLowering,
+    RefZeroOpLowering
   >(converter, &getContext(), dataLayout);
   // clang-format on
 

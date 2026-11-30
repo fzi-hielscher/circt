@@ -30,10 +30,8 @@ func.func @Alloc() -> !arc.ref<!hw.array<3xi16>, local> {
 }
 
 // CHECK-LABEL: @ArrayElement
-// CHECK-NEXT: %[[MAX:.*]] = llvm.mlir.constant(3 : i64)
-// CHECK-NEXT: %[[IDX:.*]] = llvm.intr.umin(%arg1, %[[MAX]])
 // CHECK-NEXT: %[[STRIDE:.*]] = llvm.mlir.constant(4 : i64)
-// CHECK-NEXT: %[[OFF:.*]] = llvm.mul %[[IDX]], %[[STRIDE]]
+// CHECK-NEXT: %[[OFF:.*]] = llvm.mul %arg1, %[[STRIDE]]
 // CHECK-NEXT: %[[PTR:.*]] = llvm.getelementptr %arg0[%[[OFF]]] : (!llvm.ptr, i64) -> !llvm.ptr, i8
 // CHECK-NEXT: llvm.return %[[PTR]]
 func.func @ArrayElement(%arg0: !arc.ref<!hw.array<4xi32>, local>, %idx: index) -> !arc.ref<i32, local> {
@@ -42,10 +40,8 @@ func.func @ArrayElement(%arg0: !arc.ref<!hw.array<4xi32>, local>, %idx: index) -
 }
 
 // CHECK-LABEL: @ArraySlice
-// CHECK-NEXT: %[[MAX:.*]] = llvm.mlir.constant(2 : i64)
-// CHECK-NEXT: %[[IDX:.*]] = llvm.intr.umin(%arg1, %[[MAX]])
 // CHECK-NEXT: %[[STRIDE:.*]] = llvm.mlir.constant(4 : i64)
-// CHECK-NEXT: %[[OFF:.*]] = llvm.mul %[[IDX]], %[[STRIDE]]
+// CHECK-NEXT: %[[OFF:.*]] = llvm.mul %arg1, %[[STRIDE]]
 // CHECK-NEXT: %[[PTR:.*]] = llvm.getelementptr %arg0[%[[OFF]]] : (!llvm.ptr, i64) -> !llvm.ptr, i8
 // CHECK-NEXT: llvm.return %[[PTR]]
 func.func @ArraySlice(%arg0: !arc.ref<!hw.array<4xi32>, local>, %idx: index) -> !arc.ref<!hw.array<2xi32>, local> {
@@ -68,6 +64,15 @@ func.func @LoadStore(%arg0: !arc.ref<i32, local>, %arg1: i32) -> i32 {
 // CHECK-NEXT: "llvm.intr.memmove"(%arg0, %arg1, %[[C8]])
 func.func @Copy(%arg0: !arc.ref<!hw.array<2xi32>, local>, %arg1: !arc.ref<!hw.array<2xi32>, local>) {
   arc.ref.copy %arg0, %arg1 : !arc.ref<!hw.array<2xi32>, local>, !arc.ref<!hw.array<2xi32>, local>
+  return
+}
+
+// CHECK-LABEL: @Zero
+// CHECK-NEXT: %[[ZERO:.*]] = llvm.mlir.constant(0 : i8)
+// CHECK-NEXT: %[[C8:.*]] = llvm.mlir.constant(8 : i64)
+// CHECK-NEXT: "llvm.intr.memset"(%arg0, %[[ZERO]], %[[C8]])
+func.func @Zero(%arg0: !arc.ref<!hw.array<2xi32>, local>) {
+  arc.ref.zero %arg0 : !arc.ref<!hw.array<2xi32>, local>
   return
 }
 

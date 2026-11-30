@@ -62,7 +62,11 @@ struct OptimizeReturnOfAlloc : public OpRewritePattern<func::ReturnOp> {
           !func.getArgAttr(arg.getArgNumber(), kSRetAttrName) ||
           !arg.hasOneUse())
         continue;
-      auto alloc = copy.getSource().getDefiningOp<RefAllocOp>();
+      // Aggregate values are casts of the buffers they were built in.
+      Value source = copy.getSource();
+      if (auto cast = source.getDefiningOp<RefKindCastOp>())
+        source = cast.getInput();
+      auto alloc = source.getDefiningOp<RefAllocOp>();
       if (!alloc || alloc->getBlock() != op->getBlock())
         continue;
 
