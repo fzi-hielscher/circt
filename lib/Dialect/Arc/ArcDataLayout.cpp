@@ -80,9 +80,6 @@ bool ArcDataLayout::isStorable(Type type) {
   if (auto structType = dyn_cast<hw::StructType>(type))
     return llvm::all_of(structType.getElements(),
                         [](auto field) { return isStorable(field.type); });
-  if (auto unionType = dyn_cast<hw::UnionType>(type))
-    return llvm::all_of(unionType.getElements(),
-                        [](auto field) { return isStorable(field.type); });
   if (auto variantType = dyn_cast<sim::VariantType>(type))
     return llvm::all_of(variantType.getAlternatives(),
                         [](auto alt) { return isStorable(alt.type); });
@@ -224,21 +221,6 @@ std::optional<TypeLayout> ArcDataLayout::computeTypeLayout(Type type) {
     return layoutFields(fields);
   }
 
-  // Unions are only accessed through HWToLLVM for now. Make them large enough
-  // to hold any of their members in either layout.
-  if (auto unionType = dyn_cast<hw::UnionType>(type)) {
-    uint64_t size = 0;
-    uint64_t alignment = 1;
-    for (auto field : unionType.getElements()) {
-      auto layout = getStateLayout(field.type);
-      if (!layout)
-        return std::nullopt;
-      size = std::max(size, field.offset / 8 + layout->size);
-      alignment = std::max(alignment, layout->alignment);
-    }
-    return TypeLayout{llvm::alignTo(size, alignment), alignment};
-  }
-
   if (auto variantType = dyn_cast<sim::VariantType>(type)) {
     auto tag = getTypeLayout(getVariantTagType(variantType));
     if (!tag)
@@ -276,18 +258,6 @@ ArcDataLayout::computeLegacyLLVMTypeLayout(Type type) {
       fields.push_back(*layout);
     }
     return layoutFields(fields);
-  }
-
-  // HWToLLVM lowers unions to a byte array large enough for any member.
-  if (auto unionType = dyn_cast<hw::UnionType>(type)) {
-    uint64_t size = 0;
-    for (auto field : unionType.getElements()) {
-      auto layout = getLegacyLLVMTypeLayout(field.type);
-      if (!layout)
-        return std::nullopt;
-      size = std::max(size, layout->size);
-    }
-    return TypeLayout{size, 1};
   }
 
   // Variants are never lowered through HWToLLVM.

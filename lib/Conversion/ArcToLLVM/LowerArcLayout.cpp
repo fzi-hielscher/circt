@@ -132,10 +132,6 @@ static Value loadValue(OpBuilder &builder, Location loc, Value ptr, Type type,
     return result;
   }
 
-  // Unions are opaque byte arrays in the HWToLLVM lowering.
-  if (isa<hw::UnionType>(type))
-    return LLVM::LoadOp::create(builder, loc, llvmType, ptr, /*alignment=*/1);
-
   return LLVM::LoadOp::create(builder, loc, llvmType, ptr,
                               *dataLayout.getTypeAlignment(type));
 }
@@ -164,12 +160,6 @@ static void storeValue(OpBuilder &builder, Location loc, Value value, Value ptr,
       storeValue(builder, loc, element, elementPtr, arrayType.getElementType(),
                  dataLayout);
     }
-    return;
-  }
-
-  // Unions are opaque byte arrays in the HWToLLVM lowering.
-  if (isa<hw::UnionType>(type)) {
-    LLVM::StoreOp::create(builder, loc, value, ptr, /*alignment=*/1);
     return;
   }
 

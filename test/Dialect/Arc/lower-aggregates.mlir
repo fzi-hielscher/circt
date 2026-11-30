@@ -208,19 +208,6 @@ func.func @test_state_write(%arg0: !arc.ref<!hw.array<2xi32>, state>, %arg1: !hw
   return
 }
 
-// Array values are only loaded from a buffer after it has been filled in.
-// CHECK-LABEL: func.func @test_load_after_fill
-// CHECK:      arc.ref.store
-// CHECK:      arc.ref.store
-// CHECK-NEXT: %[[R:.*]] = arc.ref.kind_cast
-// CHECK-NEXT: %[[V:.*]] = arc.ref.load %[[R]] : !arc.ref<!hw.array<2xi32>, readonly>
-// CHECK-NEXT: hw.union_create "x", %[[V]]
-func.func @test_load_after_fill(%a: i32, %b: i32) -> !hw.union<x: !hw.array<2xi32>> {
-  %0 = hw.array_create %a, %b : i32
-  %1 = hw.union_create "x", %0 : !hw.union<x: !hw.array<2xi32>>
-  return %1 : !hw.union<x: !hw.array<2xi32>>
-}
-
 // CHECK-LABEL: func.func @test_struct_create
 // CHECK-SAME: (%[[SRET:.*]]: !arc.ref<!hw.struct<a: i1, b: !hw.array<2xi8>>, local> {arc.sret}, %[[A:.*]]: i1, %[[B:.*]]: !arc.ref<!hw.array<2xi8>, readonly>) {
 // CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<a: i1, b: !hw.array<2xi8>>, local>
@@ -288,18 +275,6 @@ func.func @test_struct_constant(%i: i1) -> i8 {
   %1 = hw.struct_extract %0["b"] : !hw.struct<a: i1, b: !hw.array<2xi8>>
   %2 = hw.array_get %1[%i] : !hw.array<2xi8>, i1
   return %2 : i8
-}
-
-// Unions are not bufferized. They are stored as opaque values in buffers.
-// CHECK-LABEL: func.func @test_struct_of_union
-// CHECK-NEXT: %[[F:.*]] = arc.ref.field %arg0["u"]
-// CHECK-NEXT: %[[U:.*]] = arc.ref.load %[[F]] : !arc.ref<!hw.union<a: i8, b: i16>, readonly>
-// CHECK-NEXT: %[[V:.*]] = hw.union_extract %[[U]]["b"]
-// CHECK-NEXT: return %[[V]]
-func.func @test_struct_of_union(%a: !hw.struct<u: !hw.union<a: i8, b: i16>>) -> i16 {
-  %0 = hw.struct_extract %a["u"] : !hw.struct<u: !hw.union<a: i8, b: i16>>
-  %1 = hw.union_extract %0["b"] : !hw.union<a: i8, b: i16>
-  return %1 : i16
 }
 
 // Poison aggregates are uninitialized buffers.

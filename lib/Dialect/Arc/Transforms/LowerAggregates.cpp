@@ -806,7 +806,36 @@ static void resolveMaterializations(Operation *root) {
   }
 }
 
+/// Check whether `type` contains a union.
+static bool containsUnion(Type type) {
+  bool found = false;
+  type.walk([&](UnionType) { found = true; });
+  return found;
+}
+
 void LowerAggregatesPass::runOnOperation() {
+  // Unions are not supported. Reject them upfront with a clear error, instead
+  // of failing somewhere in the conversion.
+  auto result = getOperation().walk([&](Operation *op) {
+    auto hasUnion = [](TypeRange types) {
+      return llvm::any_of(types, containsUnion);
+    };
+    bool foundUnion =
+        hasUnion(op->getOperandTypes()) || hasUnion(op->getResultTypes());
+    if (auto func = dyn_cast<FunctionOpInterface>(op))
+      foundUnion |=
+          hasUnion(func.getArgumentTypes()) || hasUnion(func.getResultTypes());
+    for (auto &region : op->getRegions())
+      for (auto &block : region)
+        foundUnion |= hasUnion(block.getArgumentTypes());
+    if (!foundUnion)
+      return WalkResult::advance();
+    op->emitOpError("uses a union type, which is not supported by Arc");
+    return WalkResult::interrupt();
+  });
+  if (result.wasInterrupted())
+    return signalPassFailure();
+
   TypeConverter converter;
   ConversionTarget target(getContext());
   RewritePatternSet patterns(&getContext());
@@ -821,8 +850,6 @@ void LowerAggregatesPass::runOnOperation() {
     return RefType::get(type, RefKind::Readonly);
   });
 
-  // Unions are not bufferized. They are stored as opaque values inside buffers.
-  target.addLegalOp<UnionCreateOp, UnionExtractOp>();
   target.markUnknownOpDynamicallyLegal(
       [&](Operation *op) { return converter.isLegal(op); });
   target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp func) {

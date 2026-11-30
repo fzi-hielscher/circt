@@ -266,8 +266,8 @@ def LowerAggregates : Pass<"arc-lower-aggregates", "mlir::ModuleOp"> {
     Accessing an array element with an out-of-bounds index reads zero, and an
     out-of-bounds write is dropped.
 
-    Arrays, structs, and `!sim.variant` values are lowered. Unions are stored as
-    opaque values inside buffers.
+    Arrays, structs, and `!sim.variant` values are lowered. Unions are not
+    supported; the pass fails if it encounters any.
   }];
   let dependentDialects = [
     "arc::ArcDialect", "comb::CombDialect", "hw::HWDialect",

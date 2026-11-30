@@ -89,7 +89,7 @@ public:
 
   /// Return the layout LLVM uses for `type` after the HWToLLVM type conversion.
   /// This differs from `getTypeLayout` since HWToLLVM reverses the order of
-  /// struct fields and lowers unions to byte arrays.
+  /// struct fields.
   ///
   /// This is transitional: as long as some aggregates are still accessed
   /// through HWToLLVM types, state slots must be large enough for both

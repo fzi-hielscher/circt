@@ -101,7 +101,6 @@ TEST_F(ArcDataLayoutTest, Arrays) {
   EXPECT_EQ(dl.getFieldOffset(array, 0), 0u);
   EXPECT_EQ(dl.getFieldOffset(array, 4), 8u);
   EXPECT_FALSE(dl.getFieldOffset(array, 5));
-
 }
 
 TEST_F(ArcDataLayoutTest, Structs) {
@@ -129,28 +128,16 @@ TEST_F(ArcDataLayoutTest, LegacyLayout) {
   // the overall size and alignment.
   auto type = structType({intType(8), intType(32), intType(16)});
   EXPECT_EQ(dl.getLegacyLLVMTypeLayout(type), (TypeLayout{12, 4}));
-
-  // HWToLLVM lowers unions to byte arrays, which have a lower alignment. A
-  // state slot must be large and aligned enough for both layouts.
-  auto nested = structType(
-      {intType(8), unionType({intType(16), intType(64)}), intType(8)});
-  auto layout = dl.getTypeLayout(nested);
-  auto legacyLayout = dl.getLegacyLLVMTypeLayout(nested);
-  auto stateLayout = dl.getStateLayout(nested);
-  ASSERT_TRUE(layout && legacyLayout && stateLayout);
-  EXPECT_EQ(*layout, (TypeLayout{24, 8}));
-  EXPECT_EQ(*legacyLayout, (TypeLayout{10, 1}));
-  EXPECT_EQ(*stateLayout, (TypeLayout{24, 8}));
+  EXPECT_EQ(dl.getStateLayout(type), (TypeLayout{12, 4}));
 }
 
 TEST_F(ArcDataLayoutTest, Unions) {
+  // Unions are not supported.
   ArcDataLayout dl(module.get());
-  auto inner = structType({intType(1), intType(1)});
-  auto type = unionType({intType(32), inner, intType(1)});
-  EXPECT_TRUE(ArcDataLayout::isStorable(type));
-  EXPECT_EQ(dl.getTypeLayout(type), (TypeLayout{4, 4}));
-  EXPECT_EQ(dl.getLegacyLLVMTypeLayout(type), (TypeLayout{4, 1}));
-  EXPECT_EQ(dl.getStateLayout(type), (TypeLayout{4, 4}));
+  auto type = unionType({intType(32), intType(1)});
+  EXPECT_FALSE(ArcDataLayout::isStorable(type));
+  EXPECT_FALSE(dl.getTypeLayout(type));
+  EXPECT_FALSE(ArcDataLayout::isStorable(structType({type})));
 }
 
 TEST_F(ArcDataLayoutTest, Memories) {

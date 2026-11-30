@@ -271,20 +271,6 @@ void RemoveI0TypesPass::runOnOperation() {
     }
     return hw::StructType::get(type.getContext(), newMembers);
   });
-  converter.addConversion([&converter](hw::UnionType type) -> Type {
-    SmallVector<hw::UnionType::FieldInfo> newMembers;
-    // Convert and filter out any i0 fields.
-    for (auto &field : type.getElements()) {
-      SmallVector<Type> convertedTypes;
-      if (failed(converter.convertType(field.type, convertedTypes)))
-        return Type();
-      if (!convertedTypes.empty()) {
-        assert(convertedTypes.size() == 1);
-        newMembers.push_back({field.name, convertedTypes[0], field.offset});
-      }
-    }
-    return hw::UnionType::get(type.getContext(), newMembers);
-  });
   converter.addConversion([&converter](sim::VariantType type) -> Type {
     // Alternatives cannot be removed without changing the meaning of the tag.
     SmallVector<sim::VariantType::Alternative> newAlternatives;
