@@ -56,7 +56,8 @@ using namespace arc;
 /// Check whether `op` produces a reference into the memory referenced by its
 /// first operand.
 static bool isView(Operation *op) {
-  return isa<RefFieldOp, RefArrayElementOp, RefArraySliceOp, RefKindCastOp>(op);
+  return isa<RefFieldOp, RefArrayElementOp, RefArraySliceOp, RefKindCastOp,
+             RefVariantTagOp>(op);
 }
 
 /// Return the value that `ref` is a view of, looking through views.

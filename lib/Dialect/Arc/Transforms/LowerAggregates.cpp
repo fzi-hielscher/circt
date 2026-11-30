@@ -16,6 +16,7 @@
 #include "circt/Dialect/Comb/CombOps.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
+#include "circt/Dialect/Sim/SimOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Func/Transforms/FuncConversions.h"
@@ -130,10 +131,15 @@ static bool isSRetResult(Type type, Type newType) {
   return !isa<RefType>(type) && isa<RefType>(newType);
 }
 
-/// Return a reference to the field `index` of the struct referenced by `ref`.
+/// Return a reference to the field `index` of the struct referenced by `ref`,
+/// or to the payload of alternative `index` of the referenced variant.
 static Value getFieldRef(Value ref, unsigned index, OpBuilder &builder,
                          Location loc) {
-  auto structType = cast<StructType>(cast<RefType>(ref.getType()).getType());
+  auto type = cast<RefType>(ref.getType()).getType();
+  if (auto variantType = dyn_cast<sim::VariantType>(type))
+    return RefFieldOp::create(builder, loc, ref,
+                              variantType.getAlternatives()[index].name);
+  auto structType = cast<StructType>(type);
   return RefFieldOp::create(builder, loc, ref,
                             structType.getElements()[index].name);
 }
@@ -556,6 +562,105 @@ struct ConvertStructInject : public OpConversionPattern<StructInjectOp> {
   }
 };
 
+/// Store the tag value `tag` into the variant referenced by `ref`.
+static void storeVariantTag(Value ref, uint64_t tag, OpBuilder &builder,
+                            Location loc) {
+  Value tagRef = RefVariantTagOp::create(builder, loc, ref);
+  auto tagType = cast<IntegerType>(cast<RefType>(tagRef.getType()).getType());
+  Value tagValue = hw::ConstantOp::create(builder, loc, tagType, tag);
+  RefStoreOp::create(builder, loc, tagValue, tagRef);
+}
+
+/// Compare the tag of the variant referenced by `ref` against `tag`.
+static Value compareVariantTag(Value ref, uint64_t tag, OpBuilder &builder,
+                               Location loc) {
+  Value tagRef = RefVariantTagOp::create(builder, loc, ref);
+  Value tagValue = RefLoadOp::create(builder, loc, tagRef);
+  Value expected = hw::ConstantOp::create(
+      builder, loc, cast<IntegerType>(tagValue.getType()), tag);
+  return comb::ICmpOp::create(builder, loc, comb::ICmpPredicate::eq, tagValue,
+                              expected);
+}
+
+// The tag of a variant holds the index of the held alternative plus one, or
+// zero if the variant is valueless.
+
+struct ConvertVariantCreate : public OpConversionPattern<sim::VariantCreateOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(sim::VariantCreateOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type newType = getTypeConverter()->convertType(op.getType());
+    Value alloc = allocBuffer(newType, rewriter, op.getLoc());
+    unsigned index = op.getAlternativeIndex();
+    storeVariantTag(alloc, index + 1, rewriter, op.getLoc());
+    Value payload = getFieldRef(alloc, index, rewriter, op.getLoc());
+    storeOrCopy(adaptor.getInput(), payload, rewriter, op.getLoc());
+    rewriter.replaceOp(op, finishBuffer(alloc, rewriter, op.getLoc()));
+    return success();
+  }
+};
+
+struct ConvertValuelessVariant
+    : public OpConversionPattern<sim::ValuelessVariantOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(sim::ValuelessVariantOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type newType = getTypeConverter()->convertType(op.getType());
+    Value alloc = allocBuffer(newType, rewriter, op.getLoc());
+    storeVariantTag(alloc, 0, rewriter, op.getLoc());
+    rewriter.replaceOp(op, finishBuffer(alloc, rewriter, op.getLoc()));
+    return success();
+  }
+};
+
+/// Lowers `sim.variant_extract` to a payload view. Leaf payloads are loaded,
+/// aggregate payloads are accessed in place.
+struct ConvertVariantExtract
+    : public OpConversionPattern<sim::VariantExtractOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(sim::VariantExtractOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, extractField(adaptor.getInput(),
+                                        op.getAlternativeIndex(), op.getType(),
+                                        *getTypeConverter(), rewriter,
+                                        op.getLoc()));
+    return success();
+  }
+};
+
+struct ConvertVariantContains
+    : public OpConversionPattern<sim::VariantContainsOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(sim::VariantContainsOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, compareVariantTag(adaptor.getInput(),
+                                             op.getAlternativeIndex() + 1,
+                                             rewriter, op.getLoc()));
+    return success();
+  }
+};
+
+struct ConvertVariantIsValueless
+    : public OpConversionPattern<sim::VariantIsValuelessOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(sim::VariantIsValuelessOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(
+        op, compareVariantTag(adaptor.getVariant(), 0, rewriter, op.getLoc()));
+    return success();
+  }
+};
+
 /// Lowers `ub.poison` of an aggregate to an uninitialized buffer, which holds
 /// an arbitrary value.
 struct ConvertPoison : public OpConversionPattern<ub::PoisonOp> {
@@ -712,6 +817,9 @@ void LowerAggregatesPass::runOnOperation() {
       [](ArrayType type) { return RefType::get(type, RefKind::Readonly); });
   converter.addConversion(
       [](StructType type) { return RefType::get(type, RefKind::Readonly); });
+  converter.addConversion([](sim::VariantType type) {
+    return RefType::get(type, RefKind::Readonly);
+  });
 
   // Unions are not bufferized. They are stored as opaque values inside buffers.
   target.addLegalOp<UnionCreateOp, UnionExtractOp>();
@@ -740,13 +848,16 @@ void LowerAggregatesPass::runOnOperation() {
 
   SymbolTable symbolTable(getOperation());
   DenseMap<ConvertAggregateConstant::GlobalKey, RefGlobalOp> globals;
-  patterns.add<ConvertFunc, ConvertCall, ConvertArrayGet, ConvertArrayInject,
-               ConvertArraySlice, ConvertArrayConcat, ConvertArrayCreate,
-               ConvertSelect<comb::MuxOp>, ConvertSelect<arith::SelectOp>,
-               ConvertPoison, ConvertRefLoad, ConvertRefStore,
-               ConvertStructCreate, ConvertStructExtract, ConvertStructExplode,
-               ConvertStructInject, ConvertUnrealizedConversionCast>(
-      converter, &getContext());
+  patterns
+      .add<ConvertFunc, ConvertCall, ConvertArrayGet, ConvertArrayInject,
+           ConvertArraySlice, ConvertArrayConcat, ConvertArrayCreate,
+           ConvertSelect<comb::MuxOp>, ConvertSelect<arith::SelectOp>,
+           ConvertPoison, ConvertRefLoad, ConvertRefStore, ConvertStructCreate,
+           ConvertStructExtract, ConvertStructExplode, ConvertStructInject,
+           ConvertValuelessVariant, ConvertVariantContains,
+           ConvertVariantCreate, ConvertVariantExtract,
+           ConvertVariantIsValueless, ConvertUnrealizedConversionCast>(
+          converter, &getContext());
   patterns.add<ConvertReturn>(converter, &getContext(), originalTypes);
   patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
                                          globals);

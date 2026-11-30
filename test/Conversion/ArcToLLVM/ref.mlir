@@ -88,6 +88,21 @@ func.func @AllocDealloc(%arg0: i1, %arg1: i16) {
   return
 }
 
+// The variant tag is at offset 0, the payload is aligned after it.
+// CHECK-LABEL: @Variant
+// CHECK-NEXT: %[[C1:.*]] = llvm.mlir.constant(1 : i8)
+// CHECK-NEXT: llvm.store %[[C1]], %arg0 <alignment = 1> : i8, !llvm.ptr
+// CHECK-NEXT: %[[P:.*]] = llvm.getelementptr %arg0[4] : (!llvm.ptr) -> !llvm.ptr, i8
+// CHECK-NEXT: llvm.store %arg1, %[[P]] <alignment = 4> : i32, !llvm.ptr
+func.func @Variant(%arg0: !arc.ref<!sim.variant<a: i32, b: i8>, local>, %arg1: i32) {
+  %c1 = hw.constant 1 : i8
+  %0 = arc.ref.variant_tag %arg0 : !arc.ref<!sim.variant<a: i32, b: i8>, local>
+  arc.ref.store %c1, %0 : !arc.ref<i8, local>
+  %1 = arc.ref.field %arg0["a"] : !arc.ref<!sim.variant<a: i32, b: i8>, local>
+  arc.ref.store %arg1, %1 : !arc.ref<i32, local>
+  return
+}
+
 // CHECK-LABEL: @Zero
 // CHECK-NEXT: %[[ZERO:.*]] = llvm.mlir.constant(0 : i8)
 // CHECK-NEXT: %[[C8:.*]] = llvm.mlir.constant(8 : i64)

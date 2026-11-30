@@ -1409,21 +1409,47 @@ def RefFieldOp : ArcOp<"ref.field", [
   Pure,
   DeclareOpInterfaceMethods<InferTypeOpInterface>
 ]> {
-  let summary = "reference a field of a struct";
+  let summary = "reference a field of a struct or an alternative of a variant";
   let description = [{
-    Returns a reference to the field `field` of the referenced struct.
+    Returns a reference to the field `field` of the referenced struct, or to
+    the payload of the alternative `field` of the referenced variant. The
+    alternatives of a variant overlap. Accessing an alternative that the variant
+    does not hold is undefined behavior, unless it is written before being read.
   }];
-  let arguments = (ins RefOf<CPred<"::llvm::isa<::circt::hw::StructType>($_self)">,
-                             "a struct">:$input,
-                       StrAttr:$field);
+  let arguments = (ins
+    RefOf<CPred<"::llvm::isa<::circt::hw::StructType, ::circt::sim::VariantType>($_self)">,
+          "a struct or variant">:$input,
+    StrAttr:$field);
   let results = (outs RefType:$result);
   let assemblyFormat = [{
     $input `[` $field `]` attr-dict `:` qualified(type($input))
   }];
   let extraClassDeclaration = [{
-    /// Return the index of the referenced field within the struct.
+    /// Return the index of the referenced field within the struct, or of the
+    /// referenced alternative within the variant.
     unsigned getFieldIndex();
   }];
+}
+
+def RefVariantTagOp : ArcOp<"ref.variant_tag", [
+  Pure,
+  DeclareOpInterfaceMethods<InferTypeOpInterface>
+]> {
+  let summary = "reference the tag of a variant";
+  let description = [{
+    Returns a reference to the integer tag of the referenced variant. The tag
+    holds the index of the alternative held by the variant plus one, or zero if
+    the variant is valueless. The width of the tag depends only on the number of
+    alternatives (see `ArcDataLayout::getVariantTagType`).
+
+    Writing the tag selects the alternative held by the variant, but does not
+    change the payload.
+  }];
+  let arguments = (ins
+    RefOf<CPred<"::llvm::isa<::circt::sim::VariantType>($_self)">,
+          "a variant">:$input);
+  let results = (outs RefType:$result);
+  let assemblyFormat = "$input attr-dict `:` qualified(type($input))";
 }
 
 def RefKindCastOp : ArcOp<"ref.kind_cast", [Pure]> {

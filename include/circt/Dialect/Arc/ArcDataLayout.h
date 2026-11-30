@@ -13,12 +13,19 @@
 // first struct field and array element 0 are placed at the lowest address,
 // with natural alignment and padding.
 //
+// A `!sim.variant` is laid out as an integer tag at offset 0, followed by a
+// payload area shared by all alternatives. The tag stores the index of the held
+// alternative plus one; zero indicates a valueless variant. Thus zeroed memory
+// holds a valueless variant.
+//
 //===----------------------------------------------------------------------===//
 
 #ifndef CIRCT_DIALECT_ARC_ARCDATALAYOUT_H
 #define CIRCT_DIALECT_ARC_ARCDATALAYOUT_H
 
 #include "circt/Dialect/Arc/ArcTypes.h"
+#include "circt/Dialect/Sim/SimTypes.h"
+#include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/Interfaces/DataLayoutInterfaces.h"
 #include "llvm/ADT/DenseMap.h"
@@ -68,9 +75,14 @@ public:
   /// Return the alignment of `type` in bytes.
   std::optional<uint64_t> getTypeAlignment(mlir::Type type);
 
-  /// Return the byte offset of field `index` of a struct, or of element `index`
-  /// of an array.
+  /// Return the byte offset of field `index` of a struct, of element `index`
+  /// of an array, or of the payload of alternative `index` of a variant.
   std::optional<uint64_t> getFieldOffset(mlir::Type type, unsigned index);
+
+  /// Return the integer type used to store the tag of a variant. It is wide
+  /// enough to hold every alternative index plus one. This is a
+  /// target-independent property of the variant type.
+  static mlir::IntegerType getVariantTagType(sim::VariantType type);
 
   /// Return the distance in bytes between consecutive elements of an array.
   std::optional<uint64_t> getArrayStride(mlir::Type type);

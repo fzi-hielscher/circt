@@ -541,3 +541,51 @@ func.func @test_scf_for(%a: !hw.struct<x: i8>, %n: index) -> i8 {
   %x = hw.struct_extract %r["x"] : !hw.struct<x: i8>
   return %x : i8
 }
+
+// The tag of a variant holds the alternative index plus one, or zero if the
+// variant is valueless.
+// CHECK-LABEL: func.func @test_variant_create
+// CHECK-SAME: (%[[SA:.*]]: !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local> {arc.sret}, %[[SB:.*]]: !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local> {arc.sret}, %[[SN:.*]]: !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local> {arc.sret}, %[[X:.*]]: i8, %[[S:.*]]: !arc.ref<!hw.struct<x: i16>, readonly>)
+// CHECK:      %[[A:.*]] = arc.ref.alloc
+// CHECK-NEXT: %[[TA:.*]] = arc.ref.variant_tag %[[A]]
+// CHECK-NEXT: %[[C1:.*]] = hw.constant 1 : i8
+// CHECK-NEXT: arc.ref.store %[[C1]], %[[TA]] : !arc.ref<i8, local>
+// CHECK-NEXT: %[[PA:.*]] = arc.ref.field %[[A]]["a"]
+// CHECK-NEXT: arc.ref.store %[[X]], %[[PA]] : !arc.ref<i8, local>
+// CHECK-NEXT: arc.ref.kind_cast %[[A]]
+// CHECK-NEXT: %[[B:.*]] = arc.ref.alloc
+// CHECK-NEXT: %[[TB:.*]] = arc.ref.variant_tag %[[B]]
+// CHECK-NEXT: %[[C2:.*]] = hw.constant 2 : i8
+// CHECK-NEXT: arc.ref.store %[[C2]], %[[TB]] : !arc.ref<i8, local>
+// CHECK-NEXT: %[[PB:.*]] = arc.ref.field %[[B]]["b"]
+// CHECK-NEXT: arc.ref.copy %[[PB]], %[[S]]
+// CHECK-NEXT: arc.ref.kind_cast %[[B]]
+// CHECK-NEXT: %[[N:.*]] = arc.ref.alloc
+// CHECK-NEXT: %[[TN:.*]] = arc.ref.variant_tag %[[N]]
+// CHECK-NEXT: %[[C0:.*]] = hw.constant 0 : i8
+// CHECK-NEXT: arc.ref.store %[[C0]], %[[TN]] : !arc.ref<i8, local>
+func.func @test_variant_create(%x: i8, %s: !hw.struct<x: i16>) -> (!sim.variant<a: i8, b: !hw.struct<x: i16>>, !sim.variant<a: i8, b: !hw.struct<x: i16>>, !sim.variant<a: i8, b: !hw.struct<x: i16>>) {
+  %0 = sim.variant_create "a", %x : !sim.variant<a: i8, b: !hw.struct<x: i16>>
+  %1 = sim.variant_create "b", %s : !sim.variant<a: i8, b: !hw.struct<x: i16>>
+  %2 = sim.valueless_variant : !sim.variant<a: i8, b: !hw.struct<x: i16>>
+  return %0, %1, %2 : !sim.variant<a: i8, b: !hw.struct<x: i16>>, !sim.variant<a: i8, b: !hw.struct<x: i16>>, !sim.variant<a: i8, b: !hw.struct<x: i16>>
+}
+
+// CHECK-LABEL: func.func @test_variant_query
+// CHECK-NEXT: %[[T0:.*]] = arc.ref.variant_tag %arg0
+// CHECK-NEXT: %[[V0:.*]] = arc.ref.load %[[T0]] : !arc.ref<i8, readonly>
+// CHECK-NEXT: %[[C2:.*]] = hw.constant 2 : i8
+// CHECK-NEXT: %[[CONTAINS:.*]] = comb.icmp eq %[[V0]], %[[C2]] : i8
+// CHECK-NEXT: %[[T1:.*]] = arc.ref.variant_tag %arg0
+// CHECK-NEXT: %[[V1:.*]] = arc.ref.load %[[T1]] : !arc.ref<i8, readonly>
+// CHECK-NEXT: %[[C0:.*]] = hw.constant 0 : i8
+// CHECK-NEXT: %[[VALUELESS:.*]] = comb.icmp eq %[[V1]], %[[C0]] : i8
+// CHECK-NEXT: %[[P:.*]] = arc.ref.field %arg0["a"]
+// CHECK-NEXT: %[[A:.*]] = arc.ref.load %[[P]] : !arc.ref<i8, readonly>
+// CHECK-NEXT: return %[[CONTAINS]], %[[VALUELESS]], %[[A]]
+func.func @test_variant_query(%v: !sim.variant<a: i8, b: !hw.struct<x: i16>>) -> (i1, i1, i8) {
+  %0 = sim.variant_contains "b", %v : !sim.variant<a: i8, b: !hw.struct<x: i16>>
+  %1 = sim.variant_is_valueless %v : !sim.variant<a: i8, b: !hw.struct<x: i16>>
+  %2 = sim.variant_extract %v["a"] : !sim.variant<a: i8, b: !hw.struct<x: i16>>
+  return %0, %1, %2 : i1, i1, i8
+}

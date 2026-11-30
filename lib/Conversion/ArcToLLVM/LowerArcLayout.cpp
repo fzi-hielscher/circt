@@ -328,6 +328,18 @@ struct RefFieldOpLowering : public ArcLayoutPattern<RefFieldOp> {
   }
 };
 
+/// The tag of a variant is stored at offset 0.
+struct RefVariantTagOpLowering : public OpConversionPattern<RefVariantTagOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(RefVariantTagOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, adaptor.getInput());
+    return success();
+  }
+};
+
 /// Casting the kind of a reference does not change the referenced memory.
 struct RefKindCastOpLowering : public OpConversionPattern<RefKindCastOp> {
   using OpConversionPattern::OpConversionPattern;
@@ -610,7 +622,7 @@ void LowerArcLayoutPass::runOnOperation() {
   target.addIllegalOp<RefAllocOp, RefArrayElementOp, RefDeallocOp,
                       RefArraySliceOp, RefCopyOp, RefFieldOp, RefGetGlobalOp,
                       RefGlobalOp, RefKindCastOp, RefLoadOp, RefStoreOp,
-                      RefZeroOp>();
+                      RefVariantTagOp, RefZeroOp>();
   // Casts from array references to LLVM arrays load the array. These are
   // inserted by the InsertRuntime pass.
   target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([](Operation *op) {
@@ -620,8 +632,8 @@ void LowerArcLayoutPass::runOnOperation() {
   });
 
   RewritePatternSet patterns(&getContext());
-  patterns.add<RefGetGlobalOpLowering, RefKindCastOpLowering>(converter,
-                                                              &getContext());
+  patterns.add<RefGetGlobalOpLowering, RefKindCastOpLowering,
+               RefVariantTagOpLowering>(converter, &getContext());
   // clang-format off
   patterns.add<
     RefAllocOpLowering,

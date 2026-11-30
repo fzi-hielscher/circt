@@ -7,6 +7,7 @@ target_link_libraries(CIRCTArcTests
   CIRCTArc
   CIRCTHW
   CIRCTSeq
+  CIRCTSim
   MLIRDLTIDialect
   MLIRLLVMDialect
   MLIRTargetLLVMIRImport

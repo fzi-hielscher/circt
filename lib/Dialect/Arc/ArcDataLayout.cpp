@@ -45,8 +45,32 @@ static TypeLayout layoutFields(ArrayRef<TypeLayout> fields,
   return {llvm::alignTo(size, alignment), alignment};
 }
 
+/// Lay out a variant with the given tag and alternative layouts. Populates
+/// `payloadOffset` with the byte offset of the payload if non-null.
+static TypeLayout layoutVariant(TypeLayout tag,
+                                ArrayRef<TypeLayout> alternatives,
+                                uint64_t *payloadOffset = nullptr) {
+  uint64_t payloadSize = 0;
+  uint64_t payloadAlignment = 1;
+  for (auto alternative : alternatives) {
+    payloadSize = std::max(payloadSize, alternative.size);
+    payloadAlignment = std::max(payloadAlignment, alternative.alignment);
+  }
+  uint64_t offset = llvm::alignTo(tag.size, payloadAlignment);
+  if (payloadOffset)
+    *payloadOffset = offset;
+  uint64_t alignment = std::max(tag.alignment, payloadAlignment);
+  return {llvm::alignTo(offset + payloadSize, alignment), alignment};
+}
+
 ArcDataLayout::ArcDataLayout(Operation *scope)
     : dataLayout(DataLayout::closest(scope)) {}
+
+IntegerType ArcDataLayout::getVariantTagType(sim::VariantType type) {
+  uint64_t numTags = type.getAlternatives().size() + 1;
+  unsigned width = numTags <= (1u << 8) ? 8 : numTags <= (1u << 16) ? 16 : 32;
+  return IntegerType::get(type.getContext(), width);
+}
 
 bool ArcDataLayout::isStorable(Type type) {
   if (isa<IntegerType, seq::ClockType>(type))
@@ -59,6 +83,9 @@ bool ArcDataLayout::isStorable(Type type) {
   if (auto unionType = dyn_cast<hw::UnionType>(type))
     return llvm::all_of(unionType.getElements(),
                         [](auto field) { return isStorable(field.type); });
+  if (auto variantType = dyn_cast<sim::VariantType>(type))
+    return llvm::all_of(variantType.getAlternatives(),
+                        [](auto alt) { return isStorable(alt.type); });
   return false;
 }
 
@@ -107,6 +134,25 @@ std::optional<uint64_t> ArcDataLayout::getFieldOffset(Type type,
     SmallVector<uint64_t> offsets;
     layoutFields(fields, &offsets);
     return offsets.back();
+  }
+
+  // All alternatives of a variant share the payload area.
+  if (auto variantType = dyn_cast<sim::VariantType>(type)) {
+    if (index >= variantType.getAlternatives().size())
+      return std::nullopt;
+    auto tag = getTypeLayout(getVariantTagType(variantType));
+    if (!tag)
+      return std::nullopt;
+    SmallVector<TypeLayout> alternatives;
+    for (auto alt : variantType.getAlternatives()) {
+      auto layout = getTypeLayout(alt.type);
+      if (!layout)
+        return std::nullopt;
+      alternatives.push_back(*layout);
+    }
+    uint64_t payloadOffset;
+    layoutVariant(*tag, alternatives, &payloadOffset);
+    return payloadOffset;
   }
 
   return std::nullopt;
@@ -193,6 +239,20 @@ std::optional<TypeLayout> ArcDataLayout::computeTypeLayout(Type type) {
     return TypeLayout{llvm::alignTo(size, alignment), alignment};
   }
 
+  if (auto variantType = dyn_cast<sim::VariantType>(type)) {
+    auto tag = getTypeLayout(getVariantTagType(variantType));
+    if (!tag)
+      return std::nullopt;
+    SmallVector<TypeLayout> alternatives;
+    for (auto alt : variantType.getAlternatives()) {
+      auto layout = getTypeLayout(alt.type);
+      if (!layout)
+        return std::nullopt;
+      alternatives.push_back(*layout);
+    }
+    return layoutVariant(*tag, alternatives);
+  }
+
   return getLeafLayout(type);
 }
 
@@ -229,6 +289,10 @@ ArcDataLayout::computeLegacyLLVMTypeLayout(Type type) {
     }
     return TypeLayout{size, 1};
   }
+
+  // Variants are never lowered through HWToLLVM.
+  if (isa<sim::VariantType>(type))
+    return getTypeLayout(type);
 
   return getLeafLayout(type);
 }

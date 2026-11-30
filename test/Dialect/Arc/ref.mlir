@@ -7,6 +7,19 @@ arc.ref.global "private" @StructConst : !hw.struct<a: i1, b: !hw.array<2xi8>> = 
 // CHECK: arc.ref.global @IntConst : i42 = 9001 : i42
 arc.ref.global @IntConst : i42 = 9001 : i42
 
+// CHECK-LABEL: func.func @Variants
+func.func @Variants(%arg0: !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local>) {
+  // CHECK: [[T:%.+]] = arc.ref.variant_tag %arg0 : !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local>
+  %0 = arc.ref.variant_tag %arg0 : !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local>
+  // CHECK: arc.ref.load [[T]] : !arc.ref<i8, local>
+  %1 = arc.ref.load %0 : !arc.ref<i8, local>
+  // CHECK: [[B:%.+]] = arc.ref.field %arg0["b"] : !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local>
+  %2 = arc.ref.field %arg0["b"] : !arc.ref<!sim.variant<a: i8, b: !hw.struct<x: i16>>, local>
+  // CHECK: arc.ref.field [[B]]["x"] : !arc.ref<!hw.struct<x: i16>, local>
+  %3 = arc.ref.field %2["x"] : !arc.ref<!hw.struct<x: i16>, local>
+  return
+}
+
 // CHECK-LABEL: func.func @Refs
 func.func @Refs(%arg0: !arc.ref<!hw.array<4xi32>, state>, %arg1: index, %arg2: i32) {
   // CHECK: [[A:%.+]] = arc.ref.alloc : !arc.ref<!hw.array<4xi32>, local>

@@ -12,6 +12,8 @@
 #include "circt/Dialect/HW/HWTypes.h"
 #include "circt/Dialect/Seq/SeqDialect.h"
 #include "circt/Dialect/Seq/SeqTypes.h"
+#include "circt/Dialect/Sim/SimDialect.h"
+#include "circt/Dialect/Sim/SimTypes.h"
 #include "mlir/Dialect/DLTI/DLTI.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -30,8 +32,8 @@ namespace {
 class ArcDataLayoutTest : public ::testing::Test {
 protected:
   ArcDataLayoutTest() {
-    context.loadDialect<hw::HWDialect, seq::SeqDialect, arc::ArcDialect,
-                        LLVM::LLVMDialect, DLTIDialect>();
+    context.loadDialect<hw::HWDialect, seq::SeqDialect, sim::SimDialect,
+                        arc::ArcDialect, LLVM::LLVMDialect, DLTIDialect>();
     module = ModuleOp::create(UnknownLoc::get(&context));
     llvm::DataLayout llvmDataLayout("e-p:64:64-i1:8-i8:8-i16:16-i32:32-i64:64-"
                                     "i128:128-n8:16:32:64-S128");
@@ -163,3 +165,40 @@ TEST_F(ArcDataLayoutTest, Memories) {
 }
 
 } // namespace
+
+TEST_F(ArcDataLayoutTest, Variants) {
+  ArcDataLayout dl(module.get());
+  auto variantType = [&](ArrayRef<Type> types) {
+    SmallVector<sim::VariantType::Alternative> alternatives;
+    for (auto [index, type] : llvm::enumerate(types))
+      alternatives.push_back(
+          {StringAttr::get(&context, "a" + Twine(index)), type});
+    return sim::VariantType::get(&context, alternatives);
+  };
+
+  // The tag is followed by the payload, aligned to the largest alternative.
+  auto type = variantType({intType(8), intType(32), structType({intType(16)})});
+  EXPECT_TRUE(ArcDataLayout::isStorable(type));
+  EXPECT_EQ(ArcDataLayout::getVariantTagType(type), intType(8));
+  EXPECT_EQ(dl.getTypeLayout(type), (TypeLayout{8, 4}));
+  EXPECT_EQ(dl.getFieldOffset(type, 0), 4u);
+  EXPECT_EQ(dl.getFieldOffset(type, 2), 4u);
+  EXPECT_FALSE(dl.getFieldOffset(type, 3));
+  EXPECT_EQ(dl.getStateLayout(type), (TypeLayout{8, 4}));
+
+  // Small payloads are packed right after the tag.
+  auto small = variantType({intType(8), intType(1)});
+  EXPECT_EQ(dl.getTypeLayout(small), (TypeLayout{2, 1}));
+  EXPECT_EQ(dl.getFieldOffset(small, 1), 1u);
+
+  // A variant without alternatives only holds its tag.
+  EXPECT_EQ(dl.getTypeLayout(variantType({})), (TypeLayout{1, 1}));
+
+  // The tag grows with the number of alternatives, counting the valueless
+  // state.
+  SmallVector<Type> many(255, intType(8));
+  EXPECT_EQ(ArcDataLayout::getVariantTagType(variantType(many)), intType(8));
+  many.push_back(intType(8));
+  EXPECT_EQ(ArcDataLayout::getVariantTagType(variantType(many)), intType(16));
+  EXPECT_EQ(dl.getTypeLayout(variantType(many)), (TypeLayout{4, 2}));
+}

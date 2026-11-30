@@ -25,6 +25,7 @@ add_circt_dialect_library(CIRCTArc
   CIRCTArcEnumsIncGen
   CIRCTArcInterfacesIncGen
   MLIRArcIncGen
+  MLIRSimIncGen
 
   LINK_COMPONENTS
   Support
@@ -33,6 +34,7 @@ add_circt_dialect_library(CIRCTArc
   CIRCTComb
   CIRCTHW
   CIRCTSeq
+  CIRCTSim
   MLIRDataLayoutInterfaces
   MLIRIR
   MLIRInferTypeOpInterface

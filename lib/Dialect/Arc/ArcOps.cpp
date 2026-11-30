@@ -863,6 +863,8 @@ Value circt::arc::getRefRoot(Value ref) {
       ref = field.getInput();
     else if (auto cast = dyn_cast<RefKindCastOp>(op))
       ref = cast.getInput();
+    else if (auto tag = dyn_cast<RefVariantTagOp>(op))
+      ref = tag.getInput();
     else
       break;
   }
@@ -884,8 +886,10 @@ LogicalResult RefAllocOp::verify() {
 //===----------------------------------------------------------------------===//
 
 unsigned RefFieldOp::getFieldIndex() {
-  auto structType = cast<hw::StructType>(getInput().getType().getType());
-  return *structType.getFieldIndex(getField());
+  auto type = getInput().getType().getType();
+  if (auto variantType = dyn_cast<sim::VariantType>(type))
+    return *variantType.getAlternativeIndex(getField());
+  return *cast<hw::StructType>(type).getFieldIndex(getField());
 }
 
 LogicalResult
@@ -897,6 +901,15 @@ RefFieldOp::inferReturnTypes(MLIRContext *context, std::optional<Location> loc,
   auto refType = dyn_cast<RefType>(adaptor.getInput().getType());
   if (!refType)
     return failure();
+  if (auto variantType = dyn_cast<sim::VariantType>(refType.getType())) {
+    auto altType = variantType.getAlternativeType(adaptor.getField());
+    if (!altType)
+      return emitOptionalError(loc, "variant ", variantType,
+                               " has no alternative '", adaptor.getField(),
+                               "'");
+    results.push_back(refType.withType(altType));
+    return success();
+  }
   auto structType = dyn_cast<hw::StructType>(refType.getType());
   if (!structType)
     return failure();
@@ -905,6 +918,25 @@ RefFieldOp::inferReturnTypes(MLIRContext *context, std::optional<Location> loc,
     return emitOptionalError(loc, "struct ", structType, " has no field '",
                              adaptor.getField(), "'");
   results.push_back(refType.withType(fieldType));
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// RefVariantTagOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefVariantTagOp::inferReturnTypes(
+    MLIRContext *context, std::optional<Location> loc, ValueRange operands,
+    DictionaryAttr attrs, mlir::PropertyRef properties, RegionRange regions,
+    SmallVectorImpl<Type> &results) {
+  Adaptor adaptor(operands, attrs, properties, regions);
+  auto refType = dyn_cast<RefType>(adaptor.getInput().getType());
+  auto variantType =
+      refType ? dyn_cast<sim::VariantType>(refType.getType()) : nullptr;
+  if (!variantType)
+    return failure();
+  results.push_back(
+      refType.withType(ArcDataLayout::getVariantTagType(variantType)));
   return success();
 }
 
