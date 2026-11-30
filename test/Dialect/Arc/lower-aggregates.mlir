@@ -454,3 +454,90 @@ func.func @test_mixed_results(%a: i8) -> !hw.struct<a: i1> {
   %0:3 = func.call @test_mixed_results_callee(%a) : (i8) -> (i8, !hw.array<2xi8>, !hw.struct<a: i1>)
   return %0#2 : !hw.struct<a: i1>
 }
+
+// References are threaded through unstructured control flow.
+// CHECK-LABEL: func.func @test_cf_merge
+// CHECK:       ^bb1:
+// CHECK:         %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi8>, local>
+// CHECK:         %[[V:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK-NEXT:    cf.br ^bb3(%[[V]] : !arc.ref<!hw.array<2xi8>, readonly>)
+// CHECK:       ^bb2:
+// CHECK-NEXT:    cf.br ^bb3(%arg2 : !arc.ref<!hw.array<2xi8>, readonly>)
+// CHECK:       ^bb3(%[[R:.*]]: !arc.ref<!hw.array<2xi8>, readonly>):
+// CHECK-NEXT:    arc.ref.copy %arg0, %[[R]]
+func.func @test_cf_merge(%c: i1, %a: !hw.array<2xi8>, %b: i8) -> !hw.array<2xi8> {
+  cf.cond_br %c, ^bb1, ^bb2
+^bb1:
+  %i = hw.constant 0 : i1
+  %0 = hw.array_inject %a[%i], %b : !hw.array<2xi8>, i1
+  cf.br ^bb3(%0 : !hw.array<2xi8>)
+^bb2:
+  cf.br ^bb3(%a : !hw.array<2xi8>)
+^bb3(%r: !hw.array<2xi8>):
+  return %r : !hw.array<2xi8>
+}
+
+// CHECK-LABEL: func.func @test_cf_loop
+// CHECK:       ^bb1(%{{.*}}: i8, %[[S:.*]]: !arc.ref<!hw.struct<x: i8, y: i8>, readonly>):
+// CHECK:       ^bb2:
+// CHECK:         %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<x: i8, y: i8>, local>
+// CHECK-NEXT:    arc.ref.copy %[[BUF]], %[[S]]
+// CHECK:         %[[V:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK:         cf.br ^bb1(%{{.*}}, %[[V]] : i8, !arc.ref<!hw.struct<x: i8, y: i8>, readonly>)
+func.func @test_cf_loop(%n: i8, %a: !hw.struct<x: i8, y: i8>) -> i8 {
+  %c0 = hw.constant 0 : i8
+  %c1 = hw.constant 1 : i8
+  cf.br ^header(%c0, %a : i8, !hw.struct<x: i8, y: i8>)
+^header(%i: i8, %s: !hw.struct<x: i8, y: i8>):
+  %done = comb.icmp eq %i, %n : i8
+  cf.cond_br %done, ^exit, ^body
+^body:
+  %x = hw.struct_extract %s["x"] : !hw.struct<x: i8, y: i8>
+  %x1 = comb.add %x, %c1 : i8
+  %s1 = hw.struct_inject %s["x"], %x1 : !hw.struct<x: i8, y: i8>
+  %i1 = comb.add %i, %c1 : i8
+  cf.br ^header(%i1, %s1 : i8, !hw.struct<x: i8, y: i8>)
+^exit:
+  %r = hw.struct_extract %s["x"] : !hw.struct<x: i8, y: i8>
+  return %r : i8
+}
+
+// Structured control flow is converted in place.
+// CHECK-LABEL: func.func @test_scf_if
+// CHECK-NEXT:    %[[R:.*]] = scf.if %arg0 -> (!arc.ref<!hw.array<2xi8>, readonly>) {
+// CHECK-NEXT:      scf.yield %arg1 : !arc.ref<!hw.array<2xi8>, readonly>
+// CHECK-NEXT:    } else {
+// CHECK-NEXT:      scf.yield %arg2 : !arc.ref<!hw.array<2xi8>, readonly>
+// CHECK-NEXT:    }
+// CHECK:         arc.ref.array_element %[[R]]
+func.func @test_scf_if(%c: i1, %a: !hw.array<2xi8>, %b: !hw.array<2xi8>) -> i8 {
+  %0 = scf.if %c -> !hw.array<2xi8> {
+    scf.yield %a : !hw.array<2xi8>
+  } else {
+    scf.yield %b : !hw.array<2xi8>
+  }
+  %i = hw.constant 0 : i1
+  %1 = hw.array_get %0[%i] : !hw.array<2xi8>, i1
+  return %1 : i8
+}
+
+// CHECK-LABEL: func.func @test_scf_for
+// CHECK:         %[[R:.*]] = scf.for {{.*}} iter_args(%[[S:.*]] = %arg0) -> (!arc.ref<!hw.struct<x: i8>, readonly>) {
+// CHECK:           %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<x: i8>, local>
+// CHECK-NEXT:      arc.ref.copy %[[BUF]], %[[S]]
+// CHECK:           %[[V:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK-NEXT:      scf.yield %[[V]] : !arc.ref<!hw.struct<x: i8>, readonly>
+// CHECK:         arc.ref.field %[[R]]["x"]
+func.func @test_scf_for(%a: !hw.struct<x: i8>, %n: index) -> i8 {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %c1_i8 = hw.constant 1 : i8
+  %r = scf.for %i = %c0 to %n step %c1 iter_args(%s = %a) -> !hw.struct<x: i8> {
+    %x = hw.struct_extract %s["x"] : !hw.struct<x: i8>
+    %x1 = comb.add %x, %c1_i8 : i8
+    %s1 = hw.struct_inject %s["x"], %x1 : !hw.struct<x: i8>
+    scf.yield %s1 : !hw.struct<x: i8>
+  }
+  %x = hw.struct_extract %r["x"] : !hw.struct<x: i8>
+  return %x : i8
+}

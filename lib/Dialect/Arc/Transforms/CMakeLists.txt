@@ -52,10 +52,12 @@ add_circt_dialect_library(CIRCTArcTransforms
   CIRCTVerif
   MLIRControlFlowDialect
   MLIRFuncDialect
+  MLIRFuncTransforms
   MLIRIR
   MLIRLLVMDialect
   MLIRPass
   MLIRSCFDialect
+  MLIRSCFTransforms
   MLIRTransformUtils
   MLIRUBDialect
   MLIRVectorDialect

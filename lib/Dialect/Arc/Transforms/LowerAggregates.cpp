@@ -18,7 +18,9 @@
 #include "circt/Dialect/HW/HWTypes.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/Func/Transforms/FuncConversions.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
+#include "mlir/Dialect/SCF/Transforms/Patterns.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -718,7 +720,8 @@ void LowerAggregatesPass::runOnOperation() {
   target.addDynamicallyLegalOp<func::FuncOp>([&](func::FuncOp func) {
     FunctionType fty = func.getFunctionType();
     return converter.isLegal(fty.getInputs()) &&
-           converter.isLegal(fty.getResults());
+           converter.isLegal(fty.getResults()) &&
+           converter.isLegal(&func.getBody());
   });
   // References keep their array type. Loads and stores of entire arrays become
   // copies between buffers.
@@ -747,6 +750,13 @@ void LowerAggregatesPass::runOnOperation() {
   patterns.add<ConvertReturn>(converter, &getContext(), originalTypes);
   patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
                                          globals);
+
+  // Thread references through control flow. Structured control flow is
+  // converted in place; unstructured control flow by converting the operands
+  // of branches. The block arguments are converted along with the function.
+  scf::populateSCFStructuralTypeConversionsAndLegality(converter, patterns,
+                                                       target);
+  populateBranchOpInterfaceTypeConversionPattern(patterns, converter);
 
   // Materializations between arrays and references are inserted as unrealized
   // conversion casts and resolved after the conversion. See
