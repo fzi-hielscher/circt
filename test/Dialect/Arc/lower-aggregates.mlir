@@ -414,3 +414,43 @@ func.func @test_array_get_out_of_bounds(%a: !hw.array<3xi32>, %b: i2) -> i32 {
   %0 = hw.array_get %a[%b] : !hw.array<3xi32>, i2
   return %0 : i32
 }
+
+// CHECK-LABEL: func.func @test_arith_select
+// CHECK-NEXT: %[[S:.*]] = arith.select %arg3, %arg1, %arg2 : !arc.ref<!hw.struct<a: i1>, readonly>
+// CHECK-NEXT: arc.ref.copy %arg0, %[[S]]
+func.func @test_arith_select(%a: !hw.struct<a: i1>, %b: !hw.struct<a: i1>, %c: i1) -> !hw.struct<a: i1> {
+  %0 = arith.select %c, %a, %b : !hw.struct<a: i1>
+  return %0 : !hw.struct<a: i1>
+}
+
+// Struct states are read into a fresh buffer and written by copying.
+// CHECK-LABEL: func.func @test_struct_state
+// CHECK-NEXT: %[[BUF:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<a: i1, b: i8>, local>
+// CHECK-NEXT: arc.ref.copy %[[BUF]], %arg0
+// CHECK-NEXT: %[[V:.*]] = arc.ref.kind_cast %[[BUF]]
+// CHECK-NEXT: arc.ref.copy %arg1, %[[V]]
+func.func @test_struct_state(%a: !arc.ref<!hw.struct<a: i1, b: i8>, state>, %b: !arc.ref<!hw.struct<a: i1, b: i8>, state>) {
+  %0 = arc.ref.load %a : !arc.ref<!hw.struct<a: i1, b: i8>, state>
+  arc.ref.store %0, %b : !arc.ref<!hw.struct<a: i1, b: i8>, state>
+  return
+}
+
+// Every aggregate result gets an sret argument, in result order. Declarations
+// are converted as well.
+// CHECK-LABEL: func.func private @test_mixed_results_callee
+// CHECK-SAME: (!arc.ref<!hw.array<2xi8>, local> {arc.sret}, !arc.ref<!hw.struct<a: i1>, local> {arc.sret}, i8) -> i8
+func.func private @test_mixed_results_callee(i8) -> (i8, !hw.array<2xi8>, !hw.struct<a: i1>)
+
+// CHECK-LABEL: func.func @test_mixed_results
+// CHECK-SAME: (%[[SRET:.*]]: !arc.ref<!hw.struct<a: i1>, local> {arc.sret}, %[[ARG:.*]]: i8) {
+// CHECK-NEXT: %[[BUF0:.*]] = arc.ref.alloc : !arc.ref<!hw.array<2xi8>, local>
+// CHECK-NEXT: %[[BUF1:.*]] = arc.ref.alloc : !arc.ref<!hw.struct<a: i1>, local>
+// CHECK-NEXT: call @test_mixed_results_callee(%[[BUF0]], %[[BUF1]], %[[ARG]])
+// CHECK-NEXT: arc.ref.kind_cast %[[BUF0]]
+// CHECK-NEXT: %[[BUF1V:.*]] = arc.ref.kind_cast %[[BUF1]]
+// CHECK-NEXT: arc.ref.copy %[[SRET]], %[[BUF1V]]
+// CHECK-NEXT: return{{$}}
+func.func @test_mixed_results(%a: i8) -> !hw.struct<a: i1> {
+  %0:3 = func.call @test_mixed_results_callee(%a) : (i8) -> (i8, !hw.array<2xi8>, !hw.struct<a: i1>)
+  return %0#2 : !hw.struct<a: i1>
+}

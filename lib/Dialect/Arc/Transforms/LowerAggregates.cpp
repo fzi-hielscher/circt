@@ -572,17 +572,21 @@ struct ConvertPoison : public OpConversionPattern<ub::PoisonOp> {
   }
 };
 
-struct ConvertMux : public OpConversionPattern<comb::MuxOp> {
-  using OpConversionPattern::OpConversionPattern;
+/// Lowers `comb.mux` and `arith.select` of aggregates to a selection of the
+/// references. No copy is needed, since the inputs are never modified.
+template <typename OpTy>
+struct ConvertSelect : public OpConversionPattern<OpTy> {
+  using OpConversionPattern<OpTy>::OpConversionPattern;
+  using OpAdaptor = typename OpTy::Adaptor;
 
   LogicalResult
-  matchAndRewrite(comb::MuxOp op, OpAdaptor adaptor,
+  matchAndRewrite(OpTy op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Type newType = getTypeConverter()->convertType(op.getType());
-    Value newOp = arith::SelectOp::create(
-        rewriter, op.getLoc(), newType, adaptor.getCond(),
-        adaptor.getTrueValue(), adaptor.getFalseValue());
-    rewriter.replaceOp(op, newOp);
+    Type newType = this->getTypeConverter()->convertType(op.getType());
+    // Both ops take the condition, true value, and false value in this order.
+    auto operands = adaptor.getOperands();
+    rewriter.replaceOpWithNewOp<arith::SelectOp>(op, newType, operands[0],
+                                                 operands[1], operands[2]);
     return success();
   }
 };
@@ -735,7 +739,8 @@ void LowerAggregatesPass::runOnOperation() {
   DenseMap<ConvertAggregateConstant::GlobalKey, RefGlobalOp> globals;
   patterns.add<ConvertFunc, ConvertCall, ConvertArrayGet, ConvertArrayInject,
                ConvertArraySlice, ConvertArrayConcat, ConvertArrayCreate,
-               ConvertMux, ConvertPoison, ConvertRefLoad, ConvertRefStore,
+               ConvertSelect<comb::MuxOp>, ConvertSelect<arith::SelectOp>,
+               ConvertPoison, ConvertRefLoad, ConvertRefStore,
                ConvertStructCreate, ConvertStructExtract, ConvertStructExplode,
                ConvertStructInject, ConvertUnrealizedConversionCast>(
       converter, &getContext());
