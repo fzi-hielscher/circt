@@ -106,11 +106,12 @@ struct DeallocInserter {
 private:
   Value createSlot(Type type, Location loc, OpBuilder &builder);
   void copyIntoSlots(OpBuilder &builder, Location loc,
-                     MutableOperandRange operands, ArrayRef<Value> slots,
+                     MutableArrayRef<OpOperand> operands, ArrayRef<Value> slots,
                      ArrayRef<Value> conflicting);
   LogicalResult resolveBlockArguments(Block *block, Block *slotBlock);
   LogicalResult resolveIf(scf::IfOp op);
   LogicalResult resolveFor(scf::ForOp op);
+  LogicalResult resolveWhile(scf::WhileOp op);
   LogicalResult resolveMerges();
 
   LogicalResult collectAliases(RefAllocOp alloc,
@@ -141,7 +142,7 @@ Value DeallocInserter::createSlot(Type type, Location loc, OpBuilder &builder) {
 /// are views of one of the `conflicting` values are first copied into a
 /// temporary buffer, since that value may be one of the slots being written.
 void DeallocInserter::copyIntoSlots(OpBuilder &builder, Location loc,
-                                    MutableOperandRange operands,
+                                    MutableArrayRef<OpOperand> operands,
                                     ArrayRef<Value> slots,
                                     ArrayRef<Value> conflicting) {
   SmallVector<Value> sources;
@@ -267,6 +268,43 @@ LogicalResult DeallocInserter::resolveFor(scf::ForOp op) {
   return success();
 }
 
+/// Give every reference-typed argument of the two regions of an `scf.while` a
+/// slot. The arguments of the "before" region are fed by the initial values
+/// and the values yielded by the "after" region. The arguments of the "after"
+/// region and the results are fed by the `scf.condition`.
+LogicalResult DeallocInserter::resolveWhile(scf::WhileOp op) {
+  OpBuilder slotBuilder(op);
+  auto createSlots = [&](TypeRange types) {
+    SmallVector<Value> slots;
+    for (auto type : types)
+      slots.push_back(isBufferRef(type)
+                          ? createSlot(type, op.getLoc(), slotBuilder)
+                          : Value());
+    return slots;
+  };
+  auto beforeSlots = createSlots(op.getInits().getTypes());
+  auto afterSlots = createSlots(op.getResultTypes());
+
+  // The forwarded values cannot be views of the slots being written, since
+  // those are only accessible in the other region or after the loop.
+  SmallVector<Value> noBeforeConflicts(beforeSlots.size(), Value());
+  SmallVector<Value> noAfterConflicts(afterSlots.size(), Value());
+  OpBuilder builder(op);
+  copyIntoSlots(builder, op.getLoc(), op.getInitsMutable(), beforeSlots,
+                noBeforeConflicts);
+
+  auto condition = op.getConditionOp();
+  builder.setInsertionPoint(condition);
+  copyIntoSlots(builder, condition.getLoc(), condition.getArgsMutable(),
+                afterSlots, noAfterConflicts);
+
+  auto yield = op.getYieldOp();
+  builder.setInsertionPoint(yield);
+  copyIntoSlots(builder, yield.getLoc(), yield.getResultsMutable(), beforeSlots,
+                noBeforeConflicts);
+  return success();
+}
+
 LogicalResult DeallocInserter::resolveMerges() {
   SmallVector<Block *> blocks;
   SmallVector<Operation *> regionOps;
@@ -282,7 +320,7 @@ LogicalResult DeallocInserter::resolveMerges() {
       return WalkResult::advance();
     if (op->getNumRegions() == 0)
       return WalkResult::advance();
-    if (!isa<scf::IfOp, scf::ForOp>(op))
+    if (!isa<scf::IfOp, scf::ForOp, scf::WhileOp>(op))
       return op->emitOpError("cannot return references from regions");
     regionOps.push_back(op);
     return WalkResult::advance();
@@ -313,6 +351,8 @@ LogicalResult DeallocInserter::resolveMerges() {
       result = resolveIf(ifOp);
     else if (auto forOp = dyn_cast<scf::ForOp>(op))
       result = resolveFor(forOp);
+    else if (auto whileOp = dyn_cast<scf::WhileOp>(op))
+      result = resolveWhile(whileOp);
     if (failed(result))
       return failure();
   }
@@ -373,6 +413,18 @@ DeallocInserter::collectAliases(RefAllocOp alloc,
         }
         continue;
       }
+      if (auto whileOp = dyn_cast<scf::WhileOp>(user)) {
+        addAlias(whileOp.getBeforeArguments()[operandNumber]);
+        continue;
+      }
+      if (auto condition = dyn_cast<scf::ConditionOp>(user)) {
+        if (operandNumber == 0)
+          continue;
+        auto whileOp = cast<scf::WhileOp>(condition->getParentOp());
+        addAlias(whileOp.getAfterArguments()[operandNumber - 1]);
+        addAlias(whileOp.getResult(operandNumber - 1));
+        continue;
+      }
       if (auto yield = dyn_cast<scf::YieldOp>(user)) {
         auto *parent = yield->getParentOp();
         if (isa<scf::IfOp>(parent)) {
@@ -380,6 +432,8 @@ DeallocInserter::collectAliases(RefAllocOp alloc,
         } else if (auto forOp = dyn_cast<scf::ForOp>(parent)) {
           addAlias(forOp.getRegionIterArgs()[operandNumber]);
           addAlias(forOp.getResult(operandNumber));
+        } else if (auto whileOp = dyn_cast<scf::WhileOp>(parent)) {
+          addAlias(whileOp.getBeforeArguments()[operandNumber]);
         } else {
           return yield.emitOpError("cannot forward references out of ")
                  << parent->getName();

@@ -402,32 +402,37 @@ arc.coroutine.define @CoroutineWithResults(%arg0: i42, %arg1: i9001) -> (i42, i9
 }
 
 // CHECK-LABEL: func.func @CoroutineCallEmpty
-func.func @CoroutineCallEmpty(%arg0: !arc.coroutine_state<@CoroutineEmpty>, %arg1: !arc.coroutine_pc<@CoroutineEmpty>) {
-  // CHECK: arc.coroutine.call @CoroutineEmpty(%arg0, %arg1)
-  // CHECK-SAME: : (!arc.coroutine_state<@CoroutineEmpty>, !arc.coroutine_pc<@CoroutineEmpty>)
-  // CHECK-SAME: -> (!arc.coroutine_state<@CoroutineEmpty>, !arc.coroutine_pc<@CoroutineEmpty>)
-  %0, %1 = arc.coroutine.call @CoroutineEmpty(%arg0, %arg1) : (!arc.coroutine_state<@CoroutineEmpty>, !arc.coroutine_pc<@CoroutineEmpty>) -> (!arc.coroutine_state<@CoroutineEmpty>, !arc.coroutine_pc<@CoroutineEmpty>)
+func.func @CoroutineCallEmpty(%arg0: !arc.coroutine_state<@CoroutineEmpty>) {
+  // CHECK: arc.coroutine.call @CoroutineEmpty(%arg0)
+  // CHECK-SAME: : (!arc.coroutine_state<@CoroutineEmpty>)
+  // CHECK-SAME: -> !arc.coroutine_state<@CoroutineEmpty>
+  %0 = arc.coroutine.call @CoroutineEmpty(%arg0) : (!arc.coroutine_state<@CoroutineEmpty>) -> !arc.coroutine_state<@CoroutineEmpty>
   return
 }
 
 // CHECK-LABEL: func.func @CoroutineCallWithResults
 func.func @CoroutineCallWithResults(
   %arg0: !arc.coroutine_state<@CoroutineWithResults>,
-  %arg1: !arc.coroutine_pc<@CoroutineWithResults>,
-  %arg2: i42,
-  %arg3: i9001
+  %arg1: i42,
+  %arg2: i9001
 ) {
-  // CHECK: arc.coroutine.call @CoroutineWithResults(%arg0, %arg1, %arg2, %arg3)
-  // CHECK-SAME: : (!arc.coroutine_state<@CoroutineWithResults>, !arc.coroutine_pc<@CoroutineWithResults>, i42, i9001)
-  // CHECK-SAME: -> (!arc.coroutine_state<@CoroutineWithResults>, !arc.coroutine_pc<@CoroutineWithResults>, i42, i9001)
-  %0, %1, %2:2 = arc.coroutine.call @CoroutineWithResults(%arg0, %arg1, %arg2, %arg3) : (!arc.coroutine_state<@CoroutineWithResults>, !arc.coroutine_pc<@CoroutineWithResults>, i42, i9001) -> (!arc.coroutine_state<@CoroutineWithResults>, !arc.coroutine_pc<@CoroutineWithResults>, i42, i9001)
+  // CHECK: arc.coroutine.call @CoroutineWithResults(%arg0, %arg1, %arg2)
+  // CHECK-SAME: : (!arc.coroutine_state<@CoroutineWithResults>, i42, i9001)
+  // CHECK-SAME: -> (!arc.coroutine_state<@CoroutineWithResults>, i42, i9001)
+  %0, %1:2 = arc.coroutine.call @CoroutineWithResults(%arg0, %arg1, %arg2) : (!arc.coroutine_state<@CoroutineWithResults>, i42, i9001) -> (!arc.coroutine_state<@CoroutineWithResults>, i42, i9001)
   return
 }
 
-// CHECK: arc.coroutine.undefined_state : <@CoroutineEmpty>
-arc.coroutine.undefined_state : !arc.coroutine_state<@CoroutineEmpty>
-// CHECK: arc.coroutine.start_pc : <@CoroutineEmpty>
-arc.coroutine.start_pc : !arc.coroutine_pc<@CoroutineEmpty>
+// CHECK-LABEL: func.func @CoroutineStateOps
+func.func @CoroutineStateOps() -> (i1, i1) {
+  // CHECK: [[S:%.+]] = arc.coroutine.start_state : <@CoroutineEmpty>
+  %0 = arc.coroutine.start_state : !arc.coroutine_state<@CoroutineEmpty>
+  // CHECK: arc.coroutine.is_return [[S]] : <@CoroutineEmpty>
+  %1 = arc.coroutine.is_return %0 : !arc.coroutine_state<@CoroutineEmpty>
+  // CHECK: arc.coroutine.is_halt [[S]] : <@CoroutineEmpty>
+  %2 = arc.coroutine.is_halt %0 : !arc.coroutine_state<@CoroutineEmpty>
+  return %1, %2 : i1, i1
+}
 
 // CHECK-LABEL: hw.module @CoroutineInstanceA
 hw.module @CoroutineInstanceA(in %a: i42, out z: i9001) {

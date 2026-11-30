@@ -43,24 +43,16 @@ def SimModelInstance : ArcTypeDef<"SimModelInstance"> {
   let assemblyFormat = "`<` $model `>`";
 }
 
-def CoroutinePCType : ArcTypeDef<"CoroutinePC"> {
-  let summary = "Program counter of a coroutine";
-  let description = [{
-    An opaque program counter value indicating where to resume execution of a
-    coroutine. The concrete size is determined by lowering.
-  }];
-  let mnemonic = "coroutine_pc";
-  let parameters = (ins "mlir::FlatSymbolRefAttr":$coroutine);
-  let assemblyFormat = "`<` $coroutine `>`";
-}
-
 def CoroutineStateType : ArcTypeDef<"CoroutineState"> {
   let summary = "State persisted between re-entries into a coroutine";
   let description = [{
     An opaque value representing the local state within a coroutine that
-    persists between re-entries into that coroutine. The concrete layout is
-    determined by lowering and is likely a union of structs, with each struct
-    corresponding to a unique resumption block in the coroutine.
+    persists between re-entries into that coroutine. It also determines where
+    the coroutine resumes. The state is valueless before the first entry and
+    after the coroutine halted. It is lowered to a `!sim.variant` of structs:
+    the first alternative is an empty struct marking that the coroutine
+    returned, followed by one alternative per resume block, holding the values
+    persisted for that block.
   }];
   let mnemonic = "coroutine_state";
   let parameters = (ins "mlir::FlatSymbolRefAttr":$coroutine);

@@ -229,3 +229,15 @@ func.func @StateI0(%a: !arc.ref<i0, state>, %b: !arc.ref<i32, state>) {
   arc.ref.store %1, %b : !arc.ref<i32, state>
   return
 }
+
+// i0 fields are removed from the alternatives of variants.
+// CHECK-LABEL: func.func @Variant
+// CHECK-SAME: (%arg0: i8) -> !sim.variant<a: !hw.struct<y: i8>>
+// CHECK-NEXT: [[S:%.+]] = hw.struct_create (%arg0) : !hw.struct<y: i8>
+// CHECK-NEXT: [[V:%.+]] = sim.variant_create "a", [[S]] : !sim.variant<a: !hw.struct<y: i8>>
+// CHECK-NEXT: return [[V]]
+func.func @Variant(%arg0: i0, %arg1: i8) -> !sim.variant<a: !hw.struct<x: i0, y: i8>> {
+  %0 = hw.struct_create (%arg0, %arg1) : !hw.struct<x: i0, y: i8>
+  %1 = sim.variant_create "a", %0 : !sim.variant<a: !hw.struct<x: i0, y: i8>>
+  return %1 : !sim.variant<a: !hw.struct<x: i0, y: i8>>
+}

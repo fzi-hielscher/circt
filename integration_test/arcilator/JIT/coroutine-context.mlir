@@ -24,9 +24,8 @@ arc.coroutine.define @Inner() -> () {
 }
 
 arc.coroutine.define @Outer(%modCtxt: i64) -> (i1, i64) {
-  %state0 = arc.coroutine.undefined_state : !arc.coroutine_state<@Inner>
-  %pc0 = arc.coroutine.start_pc : !arc.coroutine_pc<@Inner>
-  %0:2 = arc.coroutine.call @Inner(%state0, %pc0) : (!arc.coroutine_state<@Inner>, !arc.coroutine_pc<@Inner>) -> (!arc.coroutine_state<@Inner>, !arc.coroutine_pc<@Inner>)
+  %state0 = arc.coroutine.start_state : !arc.coroutine_state<@Inner>
+  %0 = arc.coroutine.call @Inner(%state0) : (!arc.coroutine_state<@Inner>) -> !arc.coroutine_state<@Inner>
   cf.br ^loop(%modCtxt : i64)
   ^loop(%arg0: i64) :
   %ctxt = arc.inferred_context

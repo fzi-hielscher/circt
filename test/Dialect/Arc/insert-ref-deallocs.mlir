@@ -302,6 +302,40 @@ func.func @SlotInLoop(%n: index, %c: i1, %a: !arc.ref<!A, readonly>, %b: !arc.re
   return %sum : i8
 }
 
+// The region arguments of `scf.while` get slots. The "before" arguments are fed
+// by the initial values and the "after" region; the "after" arguments and
+// results by the condition.
+// CHECK-LABEL: func.func @While
+// CHECK-NEXT:   [[SB:%.+]] = arc.ref.alloc
+// CHECK-NEXT:   [[SA:%.+]] = arc.ref.alloc
+// CHECK-NEXT:   arc.ref.copy [[SB]], %arg0
+// CHECK-NEXT:   [[R:%.+]] = scf.while ([[B:%.+]] = [[SB]])
+// CHECK-NEXT:     arc.ref.copy [[SA]], [[B]]
+// CHECK-NEXT:     scf.condition(%arg1) [[SA]]
+// CHECK-NEXT:   } do {
+// CHECK-NEXT:   ^bb0([[A:%.+]]: !arc.ref<!hw.array<2xi8>, local>):
+// CHECK-NEXT:     [[T:%.+]] = arc.ref.alloc
+// CHECK-NEXT:     arc.ref.copy [[T]], [[A]]
+// CHECK-NEXT:     arc.ref.copy [[SB]], [[T]]
+// CHECK-NEXT:     arc.ref.dealloc [[T]]
+// CHECK-NEXT:     scf.yield [[SB]]
+// CHECK-NEXT:   }
+// CHECK-NEXT:   arc.ref.dealloc [[SB]]
+// CHECK-NEXT:   arc.ref.load [[R]]
+// CHECK-NEXT:   arc.ref.dealloc [[SA]]
+func.func @While(%arg0: !arc.ref<!A, local>, %c: i1) -> !A {
+  %0 = scf.while (%a = %arg0) : (!arc.ref<!A, local>) -> !arc.ref<!A, local> {
+    scf.condition(%c) %a : !arc.ref<!A, local>
+  } do {
+  ^bb0(%b: !arc.ref<!A, local>):
+    %t = arc.ref.alloc : !arc.ref<!A, local>
+    arc.ref.copy %t, %b : !arc.ref<!A, local>, !arc.ref<!A, local>
+    scf.yield %t : !arc.ref<!A, local>
+  }
+  %1 = arc.ref.load %0 : !arc.ref<!A, local>
+  return %1 : !A
+}
+
 arc.ref.global @K : !A = [1 : i8, 2 : i8]
 
 // Aggregate values are `readonly` borrows. Merges of them get a `local` slot,

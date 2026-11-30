@@ -939,16 +939,16 @@ LogicalResult OpLowering::lower(InstanceOp op) {
 /// Lower a coroutine instance.
 ///
 /// An `arc.coroutine.instance` runs a top-level coroutine continuously inside a
-/// model. The coroutine's program counter, local state, and next wakeup time
-/// are kept in persistent state slots, and the values it yields are latched
-/// into result slots so they remain readable on evaluations where the coroutine
-/// does not run. On every evaluation the instance re-enters the coroutine if
-/// its scheduled wakeup time has been reached, stores the resulting program
-/// counter, state, and yielded values, and folds the next wakeup time into the
+/// model. The coroutine's state and next wakeup time are kept in persistent
+/// state slots, and the values it yields are latched into result slots so they
+/// remain readable on evaluations where the coroutine does not run. On every
+/// evaluation the instance re-enters the coroutine if its scheduled wakeup time
+/// has been reached, stores the resulting state and yielded values, and folds
+/// the next wakeup time into the
 /// model's global wakeup schedule.
 ///
 /// A coroutine that has halted or returned must never be re-entered. Instead of
-/// inspecting the program counter on entry, the lowering forces the stored
+/// inspecting the coroutine state on entry, the lowering forces the stored
 /// wakeup time to `UINT64_MAX` ("never") as soon as the coroutine reports a
 /// halt or return, so the time guard alone keeps it suspended.
 LogicalResult OpLowering::lower(CoroutineInstanceOp op) {
@@ -965,7 +965,7 @@ LogicalResult OpLowering::lower(CoroutineInstanceOp op) {
   if (llvm::is_contained(inputs, Value{}))
     return failure();
 
-  // Resolve the callee to obtain its state, program counter, and result types.
+  // Resolve the callee to obtain its state and result types.
   // The callee's last result is the next wakeup time; it is consumed for
   // scheduling and not exposed as a result of the instance.
   auto callee = op.getCalleeAttr();
@@ -975,14 +975,11 @@ LogicalResult OpLowering::lower(CoroutineInstanceOp op) {
   auto loc = op.getLoc();
   auto *context = op.getContext();
   auto stateType = CoroutineStateType::get(context, callee);
-  auto pcType = CoroutinePCType::get(context, callee);
   auto i64Type = module.builder.getI64Type();
 
-  // Allocate the persistent program counter, state, and wakeup slots. Their
-  // zero-initialized contents represent the coroutine's start program counter,
-  // an unread initial state, and a wakeup time of zero ("run immediately").
-  auto pcSlot = AllocStateOp::create(module.allocBuilder, loc,
-                                     RefType::get(pcType, RefKind::State));
+  // Allocate the persistent state and wakeup slots. Their zero-initialized
+  // contents represent the coroutine's start state and a wakeup time of zero
+  // ("run immediately").
   auto stateSlot = AllocStateOp::create(
       module.allocBuilder, loc, RefType::get(stateType, RefKind::State));
   auto wakeupSlot = AllocStateOp::create(module.allocBuilder, loc,
@@ -1044,37 +1041,33 @@ LogicalResult OpLowering::lower(CoroutineInstanceOp op) {
     module.builder.setInsertionPoint(ifOp.thenYield());
 
     auto oldState = RefLoadOp::create(module.builder, loc, stateSlot);
-    auto oldPc = RefLoadOp::create(module.builder, loc, pcSlot);
 
-    // The call returns the resume state and program counter followed by the
-    // coroutine's own results, the last of which is the next wakeup time.
+    // The call returns the resume state followed by the coroutine's own
+    // results, the last of which is the next wakeup time.
     SmallVector<Type> callResultTypes;
     callResultTypes.push_back(stateType);
-    callResultTypes.push_back(pcType);
     llvm::append_range(callResultTypes, defineOp.getResultTypes());
     auto call = CoroutineCallOp::create(module.builder, loc, callResultTypes,
-                                        callee, oldState, oldPc, inputs);
+                                        callee, oldState, inputs);
     auto newState = call.getResult(0);
-    auto newPc = call.getResult(1);
     auto wakeupNew = call.getResults().back();
-    auto maskNew = call.getResult(2 + op.getNumResults());
+    auto maskNew = call.getResult(1 + op.getNumResults());
 
     // Force the wakeup time to "never" once the coroutine halts or returns, so
     // the time guard above prevents it from ever being re-entered.
-    auto isHalt = CoroutinePCIsHaltOp::create(module.builder, loc, newPc);
-    auto isReturn = CoroutinePCIsReturnOp::create(module.builder, loc, newPc);
+    auto isHalt = CoroutineIsHaltOp::create(module.builder, loc, newState);
+    auto isReturn = CoroutineIsReturnOp::create(module.builder, loc, newState);
     auto isDone = comb::OrOp::create(module.builder, loc, isHalt, isReturn);
     auto never = hw::ConstantOp::create(module.builder, loc, i64Type, -1);
     auto wakeupEff =
         comb::MuxOp::create(module.builder, loc, isDone, never, wakeupNew);
 
     RefStoreOp::create(module.builder, loc, newState, stateSlot);
-    RefStoreOp::create(module.builder, loc, newPc, pcSlot);
     RefStoreOp::create(module.builder, loc, wakeupEff, wakeupSlot);
     if (maskSlot)
       RefStoreOp::create(module.builder, loc, maskNew, maskSlot);
     for (auto [index, slot] : llvm::enumerate(resultSlots))
-      RefStoreOp::create(module.builder, loc, call.getResult(2 + index), slot);
+      RefStoreOp::create(module.builder, loc, call.getResult(1 + index), slot);
   }
 
   // Fold the coroutine's pending wakeup time into the model's wakeup schedule.

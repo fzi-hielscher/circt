@@ -536,9 +536,9 @@ arc.execute -> (i42) {
 
 // -----
 
-func.func @Foo(%arg0: !arc.coroutine_state<@NotACoroutine>, %arg1: !arc.coroutine_pc<@NotACoroutine>) {
+func.func @Foo(%arg0: !arc.coroutine_state<@NotACoroutine>) {
   // expected-error @below {{`NotACoroutine` does not reference a valid `arc.coroutine.define`}}
-  arc.coroutine.call @NotACoroutine(%arg0, %arg1) : (!arc.coroutine_state<@NotACoroutine>, !arc.coroutine_pc<@NotACoroutine>) -> (!arc.coroutine_state<@NotACoroutine>, !arc.coroutine_pc<@NotACoroutine>)
+  arc.coroutine.call @NotACoroutine(%arg0) : (!arc.coroutine_state<@NotACoroutine>) -> !arc.coroutine_state<@NotACoroutine>
   return
 }
 func.func @NotACoroutine() {
@@ -557,11 +557,11 @@ func.func @NotACoroutine() {
 
 // -----
 
-func.func @Foo(%arg0: !arc.coroutine_state<@NeedsI42>, %arg1: !arc.coroutine_pc<@NeedsI42>, %arg2: i9001) {
+func.func @Foo(%arg0: !arc.coroutine_state<@NeedsI42>, %arg1: i9001) {
   // expected-error @below {{operand type mismatch: operand #0}}
   // expected-note @below {{expected type: 'i42'}}
   // expected-note @below {{actual type: 'i9001'}}
-  arc.coroutine.call @NeedsI42(%arg0, %arg1, %arg2) : (!arc.coroutine_state<@NeedsI42>, !arc.coroutine_pc<@NeedsI42>, i9001) -> (!arc.coroutine_state<@NeedsI42>, !arc.coroutine_pc<@NeedsI42>)
+  arc.coroutine.call @NeedsI42(%arg0, %arg1) : (!arc.coroutine_state<@NeedsI42>, i9001) -> !arc.coroutine_state<@NeedsI42>
   return
 }
 arc.coroutine.define @NeedsI42(%arg0: i42) {
@@ -584,9 +584,9 @@ arc.coroutine.define @NeedsI42(%arg0: i42) -> (i1, i64) {
 
 // -----
 
-func.func @Foo(%arg0: !arc.coroutine_state<@BarB>, %arg1: !arc.coroutine_pc<@BarB>) {
+func.func @Foo(%arg0: !arc.coroutine_state<@BarB>) {
   // expected-error @below {{bound to the op's callee symbol}}
-  arc.coroutine.call @BarA(%arg0, %arg1) : (!arc.coroutine_state<@BarB>, !arc.coroutine_pc<@BarB>) -> (!arc.coroutine_state<@BarB>, !arc.coroutine_pc<@BarB>)
+  arc.coroutine.call @BarA(%arg0) : (!arc.coroutine_state<@BarB>) -> !arc.coroutine_state<@BarB>
   return
 }
 arc.coroutine.define @BarA() {
@@ -605,9 +605,9 @@ hw.module @Foo() {
 
 // -----
 
-func.func @Foo(%arg0: !arc.coroutine_state<@DoesNotExist>, %arg1: !arc.coroutine_pc<@DoesNotExist>) {
+func.func @Foo(%arg0: !arc.coroutine_state<@DoesNotExist>) {
   // expected-error @below {{`DoesNotExist` does not reference a valid `arc.coroutine.define`}}
-  arc.coroutine.call @DoesNotExist(%arg0, %arg1) : (!arc.coroutine_state<@DoesNotExist>, !arc.coroutine_pc<@DoesNotExist>) -> (!arc.coroutine_state<@DoesNotExist>, !arc.coroutine_pc<@DoesNotExist>)
+  arc.coroutine.call @DoesNotExist(%arg0) : (!arc.coroutine_state<@DoesNotExist>) -> !arc.coroutine_state<@DoesNotExist>
   return
 }
 

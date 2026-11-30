@@ -213,21 +213,27 @@ def LowerCoroutinesPass : Pass<"arc-lower-coroutines", "mlir::ModuleOp"> {
   let summary = "Lower coroutines to state machine functions";
   let description = [{
     Convert each `arc.coroutine.define` into a regular function that takes an
-    explicit state and program counter as its leading arguments, and that
-    dispatches to its entry block or one of its resume blocks accordingly.
-    Values that are live across suspension points are persisted in the
-    explicit state, which is a union with one struct variant per resume block.
+    explicit state as its leading argument, and that dispatches to its entry
+    block or one of its resume blocks accordingly. The state is a `!sim.variant`
+    whose tag encodes where the coroutine resumes:
+
+    - valueless: the coroutine has not been entered yet, or it has halted. This
+      is the zero-initialized state. Resuming a halted coroutine is undefined,
+      so both enter the coroutine at its entry block.
+    - the first alternative, an empty struct: the coroutine has returned.
+    - one alternative per resume block: the coroutine resumes at that block.
+      The alternative is a struct of the values that are live across the
+      suspension points and persisted for that block, possibly empty.
+
     Calls to coroutines become regular function calls, and all uses of the
-    opaque `!arc.coroutine_state` and `!arc.coroutine_pc` types anywhere in
-    the IR are replaced with the concrete union and integer types computed for
-    each coroutine.
+    opaque `!arc.coroutine_state` type anywhere in the IR are replaced with the
+    concrete variant types computed for each coroutine.
   }];
   let dependentDialects = [
-    "comb::CombDialect",
     "hw::HWDialect",
     "mlir::cf::ControlFlowDialect",
     "mlir::func::FuncDialect",
-    "mlir::ub::UBDialect",
+    "sim::SimDialect",
   ];
 }
 
@@ -277,9 +283,9 @@ def InsertRefDeallocs : Pass<"arc-insert-ref-deallocs", "mlir::ModuleOp"> {
     deallocated exactly once.
 
     `local` and `readonly` references merged by control flow (block arguments
-    of non-entry blocks, `scf.if` results, and `scf.for` iteration arguments)
-    are first given dedicated buffers. The buffers are allocated in the
-    immediate dominator of a merging block, or right before a merging `scf`
+    of non-entry blocks, `scf.if` results, and `scf.for` and `scf.while` region
+    arguments) are first given dedicated buffers. The buffers are allocated in
+    the immediate dominator of a merging block, or right before a merging `scf`
     op, such that they dominate the merge without being live longer than
     necessary. The incoming values are copied into these buffers. Afterwards,
     every buffer reaching a use is allocated in a block dominating that use,

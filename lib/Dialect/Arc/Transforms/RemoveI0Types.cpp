@@ -11,6 +11,7 @@
 #include "circt/Dialect/Arc/ArcTypes.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
+#include "circt/Dialect/Sim/SimTypes.h"
 #include "circt/Support/LLVM.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
@@ -283,6 +284,17 @@ void RemoveI0TypesPass::runOnOperation() {
       }
     }
     return hw::UnionType::get(type.getContext(), newMembers);
+  });
+  converter.addConversion([&converter](sim::VariantType type) -> Type {
+    // Alternatives cannot be removed without changing the meaning of the tag.
+    SmallVector<sim::VariantType::Alternative> newAlternatives;
+    for (auto &alternative : type.getAlternatives()) {
+      Type converted = converter.convertType(alternative.type);
+      if (!converted)
+        return Type();
+      newAlternatives.push_back({alternative.name, converted});
+    }
+    return sim::VariantType::get(type.getContext(), newAlternatives);
   });
   converter.addConversion(
       [&converter](hw::TypeAliasType type, SmallVectorImpl<Type> &types) {

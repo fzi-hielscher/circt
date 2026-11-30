@@ -731,10 +731,10 @@ void CoroutineDefineOp::print(OpAsmPrinter &p) {
 
 LogicalResult
 CoroutineCallOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  // The `state`/`pc` and `resumeState`/`resumePC` types are constrained to
-  // wrap the callee symbol by the `CoroutineCalleeWrappedType` traits on the
-  // op. All that remains is to resolve the callee and check that the trailing
-  // arg/result types match its signature.
+  // The `state` and `resumeState` types are constrained to wrap the callee
+  // symbol by the `CoroutineStateOfCallee` constraint on the op. All that
+  // remains is to resolve the callee and check that the trailing arg/result
+  // types match its signature.
   auto callee = (*this)->getAttrOfType<FlatSymbolRefAttr>("callee");
   return verifyCoroutineCallTypes(*this, callee, getArgs().getTypes(),
                                   getResults().getTypes(), symbolTable);

@@ -25,10 +25,10 @@ using namespace mlir;
 LogicalResult
 RefType::verify(llvm::function_ref<InFlightDiagnostic()> emitError, Type type,
                 RefKind kind) {
-  // A coroutine's program counter and persistent state have a layout that is
-  // only fixed once coroutines are lowered. Permit them in states; lowering
-  // later replaces them with concrete types.
-  if (isa<CoroutinePCType, CoroutineStateType>(type))
+  // A coroutine's persistent state has a layout that is only fixed once
+  // coroutines are lowered. Permit it in states; lowering later replaces it
+  // with a concrete type.
+  if (isa<CoroutineStateType>(type))
     return success();
   if (!ArcDataLayout::isStorable(type))
     return emitError() << "referenced type must be storable in memory; got "

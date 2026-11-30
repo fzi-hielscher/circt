@@ -824,7 +824,6 @@ hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
 
 // CHECK-LABEL: arc.model @CoroutineSensitiveInstance
 hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
-  // CHECK-DAG: [[PC:%.+]] = arc.alloc_state : !arc.ref<!arc.coroutine_pc<@DummyCoroutine>, state>
   // CHECK-DAG: [[STATE:%.+]] = arc.alloc_state : !arc.ref<!arc.coroutine_state<@DummyCoroutine>, state>
   // CHECK-DAG: [[WAKEUP:%.+]] = arc.alloc_state : !arc.ref<i64, state>
   // CHECK-DAG: [[RESULT:%.+]] = arc.alloc_state : !arc.ref<i42, state>
@@ -845,15 +844,13 @@ hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
   // CHECK: [[READY:%.+]] = comb.or [[TIMEREADY]], [[ANYCHANGE]] : i1
   // CHECK: scf.if [[READY]] {
   // CHECK:   [[OLDSTATE:%.+]] = arc.ref.load [[STATE]] : !arc.ref<!arc.coroutine_state<@DummyCoroutine>, state>
-  // CHECK:   [[OLDPC:%.+]] = arc.ref.load [[PC]] : !arc.ref<!arc.coroutine_pc<@DummyCoroutine>, state>
-  // CHECK:   [[RS:%.+]], [[RPC:%.+]], [[RES:%.+]]:3 = arc.coroutine.call @DummyCoroutine([[OLDSTATE]], [[OLDPC]], [[ARG]])
-  // CHECK:   [[ISHALT:%.+]] = arc.coroutine.pc_is_halt [[RPC]]
-  // CHECK:   [[ISRET:%.+]] = arc.coroutine.pc_is_return [[RPC]]
+  // CHECK:   [[RS:%.+]], [[RES:%.+]]:3 = arc.coroutine.call @DummyCoroutine([[OLDSTATE]], [[ARG]])
+  // CHECK:   [[ISHALT:%.+]] = arc.coroutine.is_halt [[RS]]
+  // CHECK:   [[ISRET:%.+]] = arc.coroutine.is_return [[RS]]
   // CHECK:   [[DONE:%.+]] = comb.or [[ISHALT]], [[ISRET]] : i1
   // CHECK:   [[NEVER:%.+]] = hw.constant -1 : i64
   // CHECK:   [[WKEFF:%.+]] = comb.mux [[DONE]], [[NEVER]], [[RES]]#2 : i64
   // CHECK:   arc.ref.store [[RS]], [[STATE]] : !arc.ref<!arc.coroutine_state<@DummyCoroutine>, state>
-  // CHECK:   arc.ref.store [[RPC]], [[PC]] : !arc.ref<!arc.coroutine_pc<@DummyCoroutine>, state>
   // CHECK:   arc.ref.store [[WKEFF]], [[WAKEUP]] : !arc.ref<i64, state>
   // CHECK:   arc.ref.store [[RES]]#1, [[MASK]] : !arc.ref<i1, state>
   // CHECK:   arc.ref.store [[RES]]#0, [[RESULT]] : !arc.ref<i42, state>

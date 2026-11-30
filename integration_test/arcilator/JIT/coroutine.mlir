@@ -50,31 +50,30 @@ arc.coroutine.define @child() -> i32 {
   arc.coroutine.return %v3 : i32
 }
 
-// Drives `@child` in a loop, summing the yielded values. The child's state
-// and program counter, along with the running sum, are carried across the
-// parent's own suspension points.
+// Drives `@child` in a loop, summing the yielded values. The child's state,
+// along with the running sum, is carried across the parent's own suspension
+// points.
 arc.coroutine.define @parent() -> i32 {
-  %state0 = arc.coroutine.undefined_state : !arc.coroutine_state<@child>
-  %pc0 = arc.coroutine.start_pc : !arc.coroutine_pc<@child>
+  %state0 = arc.coroutine.start_state : !arc.coroutine_state<@child>
   %sum0 = hw.constant 0 : i32
-  cf.br ^loop(%state0, %pc0, %sum0 : !arc.coroutine_state<@child>, !arc.coroutine_pc<@child>, i32)
+  cf.br ^loop(%state0, %sum0 : !arc.coroutine_state<@child>, i32)
 
-^loop(%cs: !arc.coroutine_state<@child>, %cp: !arc.coroutine_pc<@child>, %sum: i32):
-  %ns, %np, %r = arc.coroutine.call @child(%cs, %cp) : (!arc.coroutine_state<@child>, !arc.coroutine_pc<@child>) -> (!arc.coroutine_state<@child>, !arc.coroutine_pc<@child>, i32)
+^loop(%cs: !arc.coroutine_state<@child>, %sum: i32):
+  %ns, %r = arc.coroutine.call @child(%cs) : (!arc.coroutine_state<@child>) -> (!arc.coroutine_state<@child>, i32)
   %nsum = comb.add %sum, %r : i32
-  %done = arc.coroutine.pc_is_return %np : !arc.coroutine_pc<@child>
-  cf.cond_br %done, ^finish(%nsum : i32), ^suspend(%ns, %np, %nsum : !arc.coroutine_state<@child>, !arc.coroutine_pc<@child>, i32)
+  %done = arc.coroutine.is_return %ns : !arc.coroutine_state<@child>
+  cf.cond_br %done, ^finish(%nsum : i32), ^suspend(%ns, %nsum : !arc.coroutine_state<@child>, i32)
 
-^suspend(%ss: !arc.coroutine_state<@child>, %sp: !arc.coroutine_pc<@child>, %ssum: i32):
+^suspend(%ss: !arc.coroutine_state<@child>, %ssum: i32):
   %lit = sim.fmt.literal "[parent] yield running sum = "
   %dec = sim.fmt.dec %ssum : i32
   %nl = sim.fmt.literal "\n"
   %msg = sim.fmt.concat (%lit, %dec, %nl)
   sim.proc.print %msg
-  arc.coroutine.yield (%ssum : i32), ^resume(%ss, %sp, %ssum : !arc.coroutine_state<@child>, !arc.coroutine_pc<@child>, i32)
+  arc.coroutine.yield (%ssum : i32), ^resume(%ss, %ssum : !arc.coroutine_state<@child>, i32)
 
-^resume(%rs: !arc.coroutine_state<@child>, %rp: !arc.coroutine_pc<@child>, %rsum: i32):
-  cf.br ^loop(%rs, %rp, %rsum : !arc.coroutine_state<@child>, !arc.coroutine_pc<@child>, i32)
+^resume(%rs: !arc.coroutine_state<@child>, %rsum: i32):
+  cf.br ^loop(%rs, %rsum : !arc.coroutine_state<@child>, i32)
 
 ^finish(%total: i32):
   %litf = sim.fmt.literal "[parent] return total = "
@@ -88,23 +87,22 @@ arc.coroutine.define @parent() -> i32 {
 // Repeatedly re-enters `@parent` until it returns or a timeout is reached,
 // printing every value the coroutine produces.
 func.func @entry() {
-  %state0 = arc.coroutine.undefined_state : !arc.coroutine_state<@parent>
-  %pc0 = arc.coroutine.start_pc : !arc.coroutine_pc<@parent>
+  %state0 = arc.coroutine.start_state : !arc.coroutine_state<@parent>
   %iter0 = hw.constant 0 : i32
   %limit = hw.constant 100 : i32
   %true = hw.constant true
 
-  scf.while (%s = %state0, %p = %pc0, %i = %iter0) : (!arc.coroutine_state<@parent>, !arc.coroutine_pc<@parent>, i32) -> (!arc.coroutine_state<@parent>, !arc.coroutine_pc<@parent>, i32) {
+  scf.while (%s = %state0, %i = %iter0) : (!arc.coroutine_state<@parent>, i32) -> (!arc.coroutine_state<@parent>, i32) {
     // Keep going until the coroutine returns, but never longer than the
     // timeout to guard against a runaway loop.
-    %done = arc.coroutine.pc_is_return %p : !arc.coroutine_pc<@parent>
+    %done = arc.coroutine.is_return %s : !arc.coroutine_state<@parent>
     %notDone = comb.xor %done, %true : i1
     %withinTimeout = comb.icmp ult %i, %limit : i32
     %cond = comb.and %notDone, %withinTimeout : i1
-    scf.condition(%cond) %s, %p, %i : !arc.coroutine_state<@parent>, !arc.coroutine_pc<@parent>, i32
+    scf.condition(%cond) %s, %i : !arc.coroutine_state<@parent>, i32
   } do {
-  ^bb0(%s: !arc.coroutine_state<@parent>, %p: !arc.coroutine_pc<@parent>, %i: i32):
-    %ns, %np, %r = arc.coroutine.call @parent(%s, %p) : (!arc.coroutine_state<@parent>, !arc.coroutine_pc<@parent>) -> (!arc.coroutine_state<@parent>, !arc.coroutine_pc<@parent>, i32)
+  ^bb0(%s: !arc.coroutine_state<@parent>, %i: i32):
+    %ns, %r = arc.coroutine.call @parent(%s) : (!arc.coroutine_state<@parent>) -> (!arc.coroutine_state<@parent>, i32)
     %lit = sim.fmt.literal "[entry] received = "
     %dec = sim.fmt.dec %r : i32
     %nl = sim.fmt.literal "\n"
@@ -112,7 +110,7 @@ func.func @entry() {
     sim.proc.print %msg
     %c1 = hw.constant 1 : i32
     %ni = comb.add %i, %c1 : i32
-    scf.yield %ns, %np, %ni : !arc.coroutine_state<@parent>, !arc.coroutine_pc<@parent>, i32
+    scf.yield %ns, %ni : !arc.coroutine_state<@parent>, i32
   }
 
   return

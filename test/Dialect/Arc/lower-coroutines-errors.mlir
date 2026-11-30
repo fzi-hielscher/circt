@@ -2,7 +2,7 @@
 
 // expected-error @below {{recursive coroutines are not supported}}
 arc.coroutine.define @Recursive() {
-  %state = arc.coroutine.undefined_state : !arc.coroutine_state<@Recursive>
+  %state = arc.coroutine.start_state : !arc.coroutine_state<@Recursive>
   arc.coroutine.yield ^bb1(%state : !arc.coroutine_state<@Recursive>)
 ^bb1(%s: !arc.coroutine_state<@Recursive>):
   arc.coroutine.return
@@ -12,14 +12,14 @@ arc.coroutine.define @Recursive() {
 
 // expected-error @below {{recursive coroutines are not supported}}
 arc.coroutine.define @MutualA() {
-  %state = arc.coroutine.undefined_state : !arc.coroutine_state<@MutualB>
+  %state = arc.coroutine.start_state : !arc.coroutine_state<@MutualB>
   arc.coroutine.yield ^bb1(%state : !arc.coroutine_state<@MutualB>)
 ^bb1(%s: !arc.coroutine_state<@MutualB>):
   arc.coroutine.return
 }
 
 arc.coroutine.define @MutualB() {
-  %state = arc.coroutine.undefined_state : !arc.coroutine_state<@MutualA>
+  %state = arc.coroutine.start_state : !arc.coroutine_state<@MutualA>
   arc.coroutine.yield ^bb1(%state : !arc.coroutine_state<@MutualA>)
 ^bb1(%s: !arc.coroutine_state<@MutualA>):
   arc.coroutine.return

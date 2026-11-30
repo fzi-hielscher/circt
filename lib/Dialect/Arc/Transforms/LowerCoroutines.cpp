@@ -9,9 +9,9 @@
 // Lower `arc.coroutine.define` ops into state machine functions. Coroutines
 // are functions that can suspend execution at `arc.coroutine.yield` ops and
 // be resumed at a later point. This pass converts each coroutine definition
-// into a plain `func.func` that dispatches on an explicit integer program
-// counter (PC) argument, and that persists all values live across suspension
-// points in an explicit state argument.
+// into a plain `func.func` that dispatches on an explicit state argument, which
+// persists all values live across suspension points and whose variant tag
+// encodes where to resume.
 //
 // The lowering proceeds in two steps. The first step lowers each coroutine
 // definition independently of all others:
@@ -23,26 +23,26 @@
 //   into the resumed blocks instead, since they are cheaper to rematerialize
 //   than to persist.
 //
-// - Assign a PC value to each resume block and derive the concrete PC and
-//   state types. The PC type is an integer just wide enough to encode the
-//   start PC (0), one resume PC per resume block (1 to N), and the return and
-//   halt sentinels (the two largest values). The state type is a union with
-//   one struct variant per resume block that has values to persist.
+// - Derive the concrete state type. The state is a variant whose first
+//   alternative is an empty struct marking that the coroutine returned,
+//   followed by one struct alternative per resume block holding the values
+//   persisted for that block (possibly none). The valueless state, which is
+//   also the zero-initialized state, enters the coroutine at its entry block;
+//   it is also produced when the coroutine halts, since a halted coroutine
+//   must not be resumed.
 //
-// - Replace the definition with a `func.func` that takes the state and PC as
-//   leading arguments, dispatches on the PC to either the original entry
-//   block or one of the resume blocks (unpacking the corresponding state
-//   variant), and returns the new state, resume PC, and yielded values at
-//   each suspension point.
+// - Replace the definition with a `func.func` that takes the state as leading
+//   argument, dispatches on the state's alternative to either the original
+//   entry block or one of the resume blocks (unpacking the persisted values),
+//   and returns the new state and yielded values at each suspension point.
 //
-// At this point, the state and PC types of *other* coroutines may still occur
-// as opaque `!arc.coroutine_state` and `!arc.coroutine_pc` types within the
-// lowered functions, for example on calls to nested coroutines. The second
-// step performs a single global sweep over the module that concretizes all
-// such occurrences:
+// At this point, the state types of *other* coroutines may still occur as
+// opaque `!arc.coroutine_state` types within the lowered functions, for
+// example on calls to nested coroutines. The second step performs a single
+// global sweep over the module that concretizes all such occurrences:
 //
 // - `arc.coroutine.call` ops become plain `func.call` ops, and the auxiliary
-//   coroutine ops become integer constants, comparisons, and poison values.
+//   coroutine ops become valueless variants and variant queries.
 //
 // - All remaining occurrences of the opaque types -- in block arguments,
 //   results of unrelated ops, function signatures, and nested within
@@ -55,12 +55,11 @@
 
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
-#include "circt/Dialect/Comb/CombOps.h"
 #include "circt/Dialect/HW/HWOps.h"
+#include "circt/Dialect/Sim/SimOps.h"
 #include "mlir/Analysis/Liveness.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/AttrTypeSubElements.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/Pass/Pass.h"
@@ -291,45 +290,39 @@ static LogicalResult captureValuesAcrossSuspension(CoroutineDefineOp defineOp) {
 //===----------------------------------------------------------------------===//
 
 namespace {
-/// Per-coroutine lowering info: the resume blocks and the concrete PC and
-/// state types derived from the body after the values live across suspension
-/// points have been captured.
+/// Per-coroutine lowering info: the resume blocks and the concrete state type
+/// derived from the body after the values live across suspension points have
+/// been captured.
 struct CoroutineLowering {
   /// The original coroutine definition.
   CoroutineDefineOp defineOp;
-  /// The blocks targeted by yield ops, in region order. The PC value of a
-  /// resume block is its index in this list plus one.
+  /// The blocks targeted by yield ops, in region order.
   SmallVector<Block *> resumeBlocks;
-  /// The union field index holding the persisted state of each resume block,
-  /// or none if the resume block persists no state.
-  SmallVector<std::optional<unsigned>> variantIndices;
-  /// The concrete PC type.
-  IntegerType pcType;
-  /// The concrete state type. This is a union with one struct variant per
-  /// state-persisting resume block, and may still contain the opaque state
-  /// and PC types of other coroutines.
-  Type stateType;
+  /// The concrete state type. This is a variant with an empty struct
+  /// alternative marking a return, followed by one struct alternative per
+  /// resume block. It may still contain the opaque state types of other
+  /// coroutines.
+  sim::VariantType stateType;
 
-  /// Returns the sentinel PC value indicating that the coroutine returned.
-  uint64_t getReturnPC() { return getHaltPC() - 1; }
-  /// Returns the sentinel PC value indicating that the coroutine halted.
-  uint64_t getHaltPC() {
-    return APInt::getAllOnes(pcType.getWidth()).getZExtValue();
+  /// The index of the state alternative marking that the coroutine returned.
+  static constexpr unsigned kReturnAlternative = 0;
+
+  /// Returns the state alternative marking that the coroutine returned.
+  sim::VariantType::Alternative getReturnAlternative() {
+    return stateType.getAlternatives()[kReturnAlternative];
   }
-  /// Returns the union variant persisting the state of the resume block with
-  /// the given index, or none if the resume block persists no state.
-  std::optional<hw::UnionType::FieldInfo> getVariant(unsigned resumeIndex) {
-    if (auto fieldIndex = variantIndices[resumeIndex])
-      return cast<hw::UnionType>(stateType).getElements()[*fieldIndex];
-    return std::nullopt;
+  /// Returns the state alternative persisting the values of the resume block
+  /// with the given index.
+  sim::VariantType::Alternative getResumeAlternative(unsigned resumeIndex) {
+    return stateType.getAlternatives()[resumeIndex + 1];
   }
 };
 } // namespace
 
-/// Determine the resume blocks of a coroutine and derive its concrete PC and
-/// state types. To be called after the values live across suspension points
-/// have been captured, such that the trailing block arguments of each resume
-/// block are exactly the values that have to be persisted.
+/// Determine the resume blocks of a coroutine and derive its concrete state
+/// type. To be called after the values live across suspension points have
+/// been captured, such that the trailing block arguments of each resume block
+/// are exactly the values that have to be persisted.
 static CoroutineLowering analyzeDefinition(CoroutineDefineOp defineOp) {
   auto *context = defineOp.getContext();
   CoroutineLowering lowering;
@@ -337,35 +330,24 @@ static CoroutineLowering analyzeDefinition(CoroutineDefineOp defineOp) {
 
   lowering.resumeBlocks = collectResumeBlocks(defineOp.getBody());
 
-  // The PC type must be wide enough to encode the start PC (0), one resume PC
-  // per resume block (1 to N), and the return and halt sentinels (the two
-  // largest values).
-  unsigned pcWidth = llvm::Log2_64_Ceil(lowering.resumeBlocks.size() + 3);
-  lowering.pcType = IntegerType::get(context, pcWidth);
-
-  // Build the state type as a union with one struct variant per resume block
-  // that has values to persist. The variants are named after the resume PC,
-  // and the struct fields after the resume block's trailing arguments.
+  // Build the state type as a variant with an empty struct alternative marking
+  // a return, followed by one struct alternative per resume block. The resume
+  // alternatives are named after the resume block's position, and the struct
+  // fields after the resume block's trailing arguments.
   unsigned numCoroutineArgs = defineOp.getArgumentTypes().size();
-  SmallVector<hw::UnionType::FieldInfo> variants;
+  SmallVector<sim::VariantType::Alternative> alternatives;
+  alternatives.push_back(
+      {StringAttr::get(context, "ret"), hw::StructType::get(context, {})});
   for (auto [index, block] : llvm::enumerate(lowering.resumeBlocks)) {
     auto persistedArgs = block->getArguments().drop_front(numCoroutineArgs);
-    if (persistedArgs.empty()) {
-      lowering.variantIndices.push_back(std::nullopt);
-      continue;
-    }
     SmallVector<hw::StructType::FieldInfo> fields;
     for (auto [fieldIndex, arg] : llvm::enumerate(persistedArgs))
       fields.push_back(
           {StringAttr::get(context, "f" + Twine(fieldIndex)), arg.getType()});
-    lowering.variantIndices.push_back(variants.size());
-    variants.push_back({StringAttr::get(context, "r" + Twine(index + 1)),
-                        hw::StructType::get(context, fields), 0});
+    alternatives.push_back({StringAttr::get(context, "r" + Twine(index + 1)),
+                            hw::StructType::get(context, fields)});
   }
-  if (variants.empty())
-    lowering.stateType = hw::StructType::get(context, {});
-  else
-    lowering.stateType = hw::UnionType::get(context, variants);
+  lowering.stateType = sim::VariantType::get(context, alternatives);
 
   return lowering;
 }
@@ -375,22 +357,20 @@ static CoroutineLowering analyzeDefinition(CoroutineDefineOp defineOp) {
 //===----------------------------------------------------------------------===//
 
 /// Replace a coroutine definition with a state machine function. The function
-/// takes the persistent state and PC as leading arguments and dispatches on
-/// the PC to either the original entry block or, through a trampoline block
-/// that unpacks the corresponding state variant, to one of the resume blocks.
-/// The coroutine terminators become function returns that produce the new
-/// state, resume PC, and yielded values.
+/// takes the persistent state as leading argument and dispatches on its
+/// alternative to either the original entry block or, through a trampoline
+/// block that unpacks the persisted values, to one of the resume blocks. The
+/// coroutine terminators become function returns that produce the new state
+/// and yielded values.
 static void lowerDefinition(CoroutineLowering &lowering) {
   auto defineOp = lowering.defineOp;
   auto loc = defineOp.getLoc();
-  auto *context = defineOp.getContext();
-  unsigned pcWidth = lowering.pcType.getWidth();
 
   // Create the replacement function. The signature wraps the coroutine's
-  // function type with the state and PC as leading arguments and results.
-  SmallVector<Type> inputTypes{lowering.stateType, lowering.pcType};
+  // function type with the state as leading argument and result.
+  SmallVector<Type> inputTypes{lowering.stateType};
   llvm::append_range(inputTypes, defineOp.getArgumentTypes());
-  SmallVector<Type> resultTypes{lowering.stateType, lowering.pcType};
+  SmallVector<Type> resultTypes{lowering.stateType};
   llvm::append_range(resultTypes, defineOp.getResultTypes());
   OpBuilder builder(defineOp);
   auto funcOp =
@@ -405,88 +385,94 @@ static void lowerDefinition(CoroutineLowering &lowering) {
   auto *dispatchBlock =
       builder.createBlock(&funcOp.getBody(), funcOp.getBody().begin());
   Value stateArg = dispatchBlock->addArgument(lowering.stateType, loc);
-  Value pcArg = dispatchBlock->addArgument(lowering.pcType, loc);
   SmallVector<Value> callerArgs;
   for (auto arg : entryBlock->getArguments())
     callerArgs.push_back(
         dispatchBlock->addArgument(arg.getType(), arg.getLoc()));
 
-  // Create a trampoline block for each resume block that unpacks the
-  // persisted values from the corresponding state variant and passes them to
-  // the resume block, alongside the fresh caller-supplied arguments.
-  SmallVector<APInt> caseValues;
-  SmallVector<Block *> caseBlocks;
+  // Dispatch on the state's alternative. Each resume alternative branches to a
+  // trampoline block that unpacks the persisted values and passes them to the
+  // resume block, alongside the fresh caller-supplied arguments. A valueless
+  // state enters the original entry block. Resuming a coroutine that returned
+  // is undefined behavior, so that state simply falls through to the entry
+  // block as well.
+  auto *checkBlock = dispatchBlock;
   for (auto [index, resumeBlock] : llvm::enumerate(lowering.resumeBlocks)) {
+    auto alternative = lowering.getResumeAlternative(index);
     auto *trampolineBlock = builder.createBlock(resumeBlock);
     SmallVector<Value> operands = callerArgs;
-    if (auto variant = lowering.getVariant(index)) {
-      Value variantValue =
-          hw::UnionExtractOp::create(builder, loc, stateArg, variant->name);
-      auto explodeOp = hw::StructExplodeOp::create(builder, loc, variantValue);
-      llvm::append_range(operands, explodeOp.getResults());
-    }
+    Value persisted =
+        sim::VariantExtractOp::create(builder, loc, stateArg, alternative.name);
+    auto explodeOp = hw::StructExplodeOp::create(builder, loc, persisted);
+    llvm::append_range(operands, explodeOp.getResults());
     cf::BranchOp::create(builder, loc, resumeBlock, operands);
-    caseValues.push_back(APInt(pcWidth, index + 1));
-    caseBlocks.push_back(trampolineBlock);
-  }
 
-  // Dispatch on the PC. The start PC enters the original entry block;
-  // passing a return or halt PC is undefined behavior, so those simply fall
-  // into the default case alongside the start PC.
-  builder.setInsertionPointToEnd(dispatchBlock);
+    bool isLast = index + 1 == lowering.resumeBlocks.size();
+    Block *nextBlock =
+        isLast ? entryBlock : builder.createBlock(trampolineBlock);
+    builder.setInsertionPointToEnd(checkBlock);
+    Value contains = sim::VariantContainsOp::create(builder, loc, stateArg,
+                                                    alternative.name);
+    cf::CondBranchOp::create(builder, loc, contains, trampolineBlock,
+                             ValueRange{}, nextBlock,
+                             isLast ? ValueRange(callerArgs) : ValueRange{});
+    checkBlock = nextBlock;
+  }
   if (lowering.resumeBlocks.empty()) {
+    builder.setInsertionPointToEnd(dispatchBlock);
     cf::BranchOp::create(builder, loc, entryBlock, callerArgs);
   } else {
-    SmallVector<ValueRange> caseOperands(caseBlocks.size());
-    cf::SwitchOp::create(builder, loc, pcArg, entryBlock, callerArgs,
-                         caseValues, caseBlocks, caseOperands);
+    builder.setInsertionPointToEnd(checkBlock);
   }
 
   // Replace the coroutine terminators with function returns producing the new
-  // state, resume PC, and yielded values.
-  DenseMap<Block *, unsigned> resumePCs;
+  // state and yielded values.
+  DenseMap<Block *, unsigned> resumeIndices;
   for (auto [index, block] : llvm::enumerate(lowering.resumeBlocks))
-    resumePCs[block] = index + 1;
+    resumeIndices[block] = index;
 
-  auto lowerTerminator = [&](Operation *op, Value state, uint64_t pc,
+  auto lowerTerminator = [&](Operation *op, Value state,
                              ValueRange yieldOperands) {
     OpBuilder builder(op);
-    if (!state)
-      state = ub::PoisonOp::create(builder, op->getLoc(), lowering.stateType,
-                                   ub::PoisonAttr::get(context));
-    Value pcValue =
-        hw::ConstantOp::create(builder, op->getLoc(), APInt(pcWidth, pc));
-    SmallVector<Value> operands{state, pcValue};
+    SmallVector<Value> operands{state};
     llvm::append_range(operands, yieldOperands);
     func::ReturnOp::create(builder, op->getLoc(), operands);
     op->erase();
+  };
+  auto createState = [&](OpBuilder &builder, Location loc,
+                         sim::VariantType::Alternative alternative,
+                         ValueRange fields) -> Value {
+    Value payload =
+        hw::StructCreateOp::create(builder, loc, alternative.type, fields);
+    return sim::VariantCreateOp::create(builder, loc, lowering.stateType,
+                                        alternative.name, payload);
   };
 
   for (auto &block : funcOp.getBody()) {
     TypeSwitch<Operation *>(block.getTerminator())
         .Case<CoroutineYieldOp>([&](CoroutineYieldOp op) {
-          // Pack the values to persist into the state variant corresponding
-          // to the destination block. Resume blocks without persisted state
-          // have no variant and return a poison state.
-          unsigned pc = resumePCs.lookup(op.getDest());
-          Value state;
-          if (auto variant = lowering.getVariant(pc - 1)) {
-            OpBuilder builder(op);
-            Value variantValue = hw::StructCreateOp::create(
-                builder, op.getLoc(), variant->type, op.getDestOperands());
-            state = hw::UnionCreateOp::create(builder, op.getLoc(),
-                                              lowering.stateType, variant->name,
-                                              variantValue);
-          }
-          lowerTerminator(op, state, pc, op.getYieldOperands());
+          // Pack the values to persist into the state alternative
+          // corresponding to the destination block.
+          OpBuilder builder(op);
+          auto alternative =
+              lowering.getResumeAlternative(resumeIndices.lookup(op.getDest()));
+          Value state = createState(builder, op.getLoc(), alternative,
+                                    op.getDestOperands());
+          lowerTerminator(op, state, op.getYieldOperands());
         })
         .Case<CoroutineReturnOp>([&](CoroutineReturnOp op) {
-          lowerTerminator(op, Value{}, lowering.getReturnPC(),
-                          op.getYieldOperands());
+          OpBuilder builder(op);
+          Value state = createState(builder, op.getLoc(),
+                                    lowering.getReturnAlternative(), {});
+          lowerTerminator(op, state, op.getYieldOperands());
         })
         .Case<CoroutineHaltOp>([&](CoroutineHaltOp op) {
-          lowerTerminator(op, Value{}, lowering.getHaltPC(),
-                          op.getYieldOperands());
+          // A halted coroutine must not be resumed, so it can share the
+          // valueless state with a coroutine that has not been entered yet.
+          OpBuilder builder(op);
+          Value state = sim::ValuelessVariantOp::create(builder, op.getLoc(),
+                                                        lowering.stateType);
+          lowerTerminator(op, state, op.getYieldOperands());
         });
   }
 
@@ -526,7 +512,7 @@ void LowerCoroutinesPass::runOnOperation() {
 
   // Step 1: Lower each coroutine definition independently. Capture the values
   // live across suspension points as trailing resume block arguments and
-  // derive the concrete PC and state types. The state types may still contain
+  // derive the concrete state types. The state types may still contain
   // opaque types of other coroutines, which the global sweep below
   // concretizes.
   DenseMap<StringAttr, CoroutineLowering> lowerings;
@@ -572,8 +558,8 @@ void LowerCoroutinesPass::runOnOperation() {
   for (auto defineOp : defineOps)
     lowerDefinition(lowerings.find(defineOp.getSymNameAttr())->second);
 
-  // Step 2: Concretize all occurrences of the opaque coroutine state and PC
-  // types throughout the module. The replacer recurses into the replacement
+  // Step 2: Concretize all occurrences of the opaque coroutine state types
+  // throughout the module. The replacer recurses into the replacement
   // types, such that a coroutine state containing the state of a nested
   // coroutine gets fully concretized; the cycle check above guarantees that
   // this recursion terminates.
@@ -594,32 +580,16 @@ void LowerCoroutinesPass::runOnOperation() {
       return lowering->stateType;
     return std::nullopt;
   });
-  replacer.addReplacement([&](CoroutinePCType type) -> std::optional<Type> {
-    if (auto *lowering = lookupLowering(type.getCoroutine()))
-      return lowering->pcType;
-    return std::nullopt;
-  });
 
   // Rewrite the ops that consume or produce values of the opaque types. This
   // must happen before the type sweep below, since some of these ops identify
   // their coroutine solely through the symbol carried in their types.
   SmallVector<Operation *> opsToLower;
   module->walk([&](Operation *op) {
-    if (isa<CoroutineCallOp, CoroutineStartPCOp, CoroutineUndefinedStateOp,
-            CoroutinePCIsReturnOp, CoroutinePCIsHaltOp>(op))
+    if (isa<CoroutineCallOp, CoroutineStartStateOp, CoroutineIsReturnOp,
+            CoroutineIsHaltOp>(op))
       opsToLower.push_back(op);
   });
-
-  // Determine the PC width for a sentinel check. The PC operand either still
-  // has the opaque PC type, or has already been concretized to an integer if
-  // its producer was rewritten earlier in the loop below.
-  auto getPCWidth = [&](Value pc) -> std::optional<unsigned> {
-    if (auto intType = dyn_cast<IntegerType>(pc.getType()))
-      return intType.getWidth();
-    if (auto intType = dyn_cast<IntegerType>(replacer.replace(pc.getType())))
-      return intType.getWidth();
-    return std::nullopt;
-  };
 
   for (auto *op : opsToLower) {
     OpBuilder builder(op);
@@ -637,42 +607,30 @@ void LowerCoroutinesPass::runOnOperation() {
           op->replaceAllUsesWith(callOp);
           op->erase();
         })
-        .Case<CoroutineStartPCOp>([&](CoroutineStartPCOp op) {
-          auto pcType = dyn_cast<IntegerType>(replacer.replace(op.getType()));
-          if (!pcType)
-            return;
-          Value value = hw::ConstantOp::create(builder, op.getLoc(),
-                                               APInt(pcType.getWidth(), 0));
-          op->replaceAllUsesWith(ValueRange{value});
-          op->erase();
-        })
-        .Case<CoroutineUndefinedStateOp>([&](CoroutineUndefinedStateOp op) {
-          // The state passed on the very first entry into a coroutine is
-          // never read, so any value will do.
+        .Case<CoroutineStartStateOp>([&](CoroutineStartStateOp op) {
+          // The valueless state enters the coroutine at its entry block.
           auto stateType = replacer.replace(op.getType());
           if (stateType == op.getType())
             return;
           Value value =
-              ub::PoisonOp::create(builder, op.getLoc(), stateType,
-                                   ub::PoisonAttr::get(builder.getContext()));
+              sim::ValuelessVariantOp::create(builder, op.getLoc(), stateType);
           op->replaceAllUsesWith(ValueRange{value});
           op->erase();
         })
-        .Case<CoroutinePCIsReturnOp, CoroutinePCIsHaltOp>([&](auto op) {
-          // Use the raw operand instead of the typed ODS getter; the PC may
-          // already have been concretized to an integer (see `getPCWidth`).
-          Value pc = op->getOperand(0);
-          auto pcWidth = getPCWidth(pc);
-          if (!pcWidth)
-            return;
-          auto sentinel = APInt::getAllOnes(*pcWidth);
-          if (isa<CoroutinePCIsReturnOp>(op))
-            sentinel -= 1;
-          Value constValue =
-              hw::ConstantOp::create(builder, op.getLoc(), sentinel);
-          Value cmpValue = comb::ICmpOp::create(
-              builder, op.getLoc(), comb::ICmpPredicate::eq, pc, constValue);
-          op->replaceAllUsesWith(ValueRange{cmpValue});
+        .Case<CoroutineIsReturnOp>([&](CoroutineIsReturnOp op) {
+          // The state operand may still have the opaque type, so the
+          // alternative is identified by index rather than by name. Use the
+          // raw operand since its producer may already have been rewritten.
+          Value result = sim::VariantContainsOp::create(
+              builder, op.getLoc(), op->getOperand(0),
+              uint32_t(CoroutineLowering::kReturnAlternative));
+          op->replaceAllUsesWith(ValueRange{result});
+          op->erase();
+        })
+        .Case<CoroutineIsHaltOp>([&](CoroutineIsHaltOp op) {
+          Value result = sim::VariantIsValuelessOp::create(builder, op.getLoc(),
+                                                           op->getOperand(0));
+          op->replaceAllUsesWith(ValueRange{result});
           op->erase();
         });
   }
