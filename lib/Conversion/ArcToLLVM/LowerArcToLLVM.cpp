@@ -180,34 +180,19 @@ struct StateReadOpLowering : public OpConversionPattern<arc::StateReadOp> {
   LogicalResult
   matchAndRewrite(arc::StateReadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    // Loading an ArrayRef is a no-op as ArrayRefs are accessed by reference.
-    if (isa<ArrayRefType>(op.getType())) {
-      rewriter.replaceOp(op, adaptor.getState());
-      return success();
-    }
-
     auto type = typeConverter->convertType(op.getType());
     rewriter.replaceOpWithNewOp<LLVM::LoadOp>(op, type, adaptor.getState());
     return success();
   }
 };
 
-struct StateWriteOpLowering : public ArcLayoutPattern<arc::StateWriteOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
+struct StateWriteOpLowering : public OpConversionPattern<arc::StateWriteOp> {
+  using OpConversionPattern::OpConversionPattern;
   LogicalResult
   matchAndRewrite(arc::StateWriteOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    if (!isa<ArrayRefType>(op.getValue().getType())) {
-      rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getValue(),
-                                                 adaptor.getState());
-      return success();
-    }
-
-    Value size =
-        LLVM::ConstantOp::create(rewriter, op.getLoc(), rewriter.getI64Type(),
-                                 getTypeSize(op.getValue().getType()));
-    rewriter.replaceOpWithNewOp<LLVM::MemcpyOp>(
-        op, adaptor.getState(), adaptor.getValue(), size, /*volatile=*/false);
+    rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getValue(),
+                                               adaptor.getState());
     return success();
   }
 };
@@ -1546,285 +1531,255 @@ static void storeValue(OpBuilder &builder, Location loc, Value value, Value ptr,
                         *dataLayout.getTypeAlignment(type));
 }
 
-/// Store the constant `attr` of the HW type `type` to memory. Uses the same
-/// attribute format as `hw.aggregate_constant`.
-static LogicalResult storeConstant(OpBuilder &builder, Location loc,
-                                   Attribute attr, Value ptr, Type type,
-                                   ArcDataLayout &dataLayout) {
+/// Write the constant `attr` of the HW type `type` into `bytes` at offset
+/// `base`, according to the Arc data layout. Uses the same attribute format as
+/// `hw.aggregate_constant`. This is hardcoded for little endian targets.
+static LogicalResult packConstant(Attribute attr, Type type,
+                                  ArcDataLayout &dataLayout,
+                                  MutableArrayRef<uint8_t> bytes,
+                                  uint64_t base) {
   if (auto structType = dyn_cast<hw::StructType>(type)) {
-    auto fields = dyn_cast<ArrayAttr>(attr);
-    if (!fields || fields.size() != structType.getElements().size())
-      return failure();
-    for (auto [index, field] : llvm::enumerate(structType.getElements())) {
-      auto offset = dataLayout.getFieldOffset(type, index);
-      Value fieldPtr = createByteOffset(builder, loc, ptr, int32_t(*offset));
-      if (failed(storeConstant(builder, loc, fields[index], fieldPtr,
-                               field.type, dataLayout)))
+    auto fields = cast<ArrayAttr>(attr);
+    for (auto [index, field] : llvm::enumerate(structType.getElements()))
+      if (failed(packConstant(fields[index], field.type, dataLayout, bytes,
+                              base + *dataLayout.getFieldOffset(type, index))))
         return failure();
-    }
     return success();
   }
 
   if (auto arrayType = dyn_cast<hw::ArrayType>(type)) {
     // Array constants list their elements from the highest to the lowest
     // index.
-    auto elements = dyn_cast<ArrayAttr>(attr);
+    auto elements = cast<ArrayAttr>(attr);
     unsigned numElements = arrayType.getNumElements();
-    if (!elements || elements.size() != numElements)
-      return failure();
-    for (unsigned index = 0; index < numElements; ++index) {
-      auto offset = dataLayout.getFieldOffset(type, index);
-      Value elementPtr = createByteOffset(builder, loc, ptr, int32_t(*offset));
-      if (failed(storeConstant(builder, loc, elements[numElements - index - 1],
-                               elementPtr, arrayType.getElementType(),
-                               dataLayout)))
+    for (unsigned index = 0; index < numElements; ++index)
+      if (failed(packConstant(elements[numElements - index - 1],
+                              arrayType.getElementType(), dataLayout, bytes,
+                              base + *dataLayout.getFieldOffset(type, index))))
         return failure();
-    }
     return success();
   }
 
-  auto intType = dyn_cast<IntegerType>(type);
   auto intAttr = dyn_cast<IntegerAttr>(attr);
-  if (!intType || !intAttr)
+  if (!intAttr || !isa<IntegerType>(type))
     return failure();
-  Value value = LLVM::ConstantOp::create(
-      builder, loc, intType,
-      builder.getIntegerAttr(intType, intAttr.getValue()));
-  LLVM::StoreOp::create(builder, loc, value, ptr,
-                        *dataLayout.getTypeAlignment(type));
+  const APInt &value = intAttr.getValue();
+  unsigned width = value.getBitWidth();
+  for (unsigned i = 0; i * 8 < width; ++i)
+    bytes[base + i] =
+        value.extractBitsAsZExtValue(std::min(8u, width - i * 8), i * 8);
   return success();
 }
 
-/// Return the HW array type corresponding to an array reference.
-static hw::ArrayType getArrayType(ArrayRefType type) {
-  return hw::ArrayType::get(type.getElementType(), type.getNumElements());
+/// Return the HW array type referenced by an array reference.
+static hw::ArrayType getArrayType(Type type) {
+  return cast<hw::ArrayType>(cast<RefType>(type).getType());
 }
 
-struct ArrayRefAllocOpLowering : public ArcLayoutPattern<ArrayRefAllocOp> {
+struct RefAllocOpLowering : public ArcLayoutPattern<RefAllocOp> {
   using ArcLayoutPattern::ArcLayoutPattern;
 
   LogicalResult
-  matchAndRewrite(ArrayRefAllocOp op, OpAdaptor adaptor,
+  matchAndRewrite(RefAllocOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto ptrTy = LLVM::LLVMPointerType::get(getContext());
-    auto i8Ty = rewriter.getI8Type();
-    ArrayRefType arrayRefType = op.getType();
-    auto size =
-        LLVM::ConstantOp::create(rewriter, op.getLoc(), rewriter.getI64Type(),
-                                 getTypeSize(arrayRefType));
-    auto alloc = LLVM::AllocaOp::create(rewriter, op.getLoc(), ptrTy, i8Ty,
-                                        size, getTypeAlignment(arrayRefType));
-
-    if (op.getInitAttr()) {
-      ArrayAttr initAttr = op.getInitAttr();
-      if (isZero(initAttr)) {
-        auto zero = LLVM::ConstantOp::create(rewriter, op.getLoc(), i8Ty, 0);
-        LLVM::MemsetOp::create(rewriter, op.getLoc(), alloc, zero, size,
-                               /*isVolatile=*/false);
-      } else if (failed(storeConstant(rewriter, op.getLoc(), initAttr, alloc,
-                                      getArrayType(arrayRefType),
-                                      dataLayout))) {
-        return rewriter.notifyMatchFailure(op, "unsupported initializer");
-      }
-    }
-
-    rewriter.replaceOp(op, alloc);
-    return success();
-  }
-
-  static bool isZero(Attribute attr) {
-    if (auto intAttr = dyn_cast<IntegerAttr>(attr))
-      return intAttr.getValue().isZero();
-    if (auto arrayAttr = dyn_cast<ArrayAttr>(attr))
-      return llvm::all_of(arrayAttr, [](Attribute a) { return isZero(a); });
-    return false;
-  }
-};
-
-struct ArrayRefCreateOpLowering : public ArcLayoutPattern<ArrayRefCreateOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-
-  LogicalResult
-  matchAndRewrite(ArrayRefCreateOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    ArrayRefType arrayRefType = cast<ArrayRefType>(op.getType());
-    Value alloc = adaptor.getInput();
-    uint64_t stride = getArrayStride(arrayRefType);
-    auto elements = adaptor.getElements();
-    for (unsigned i = 0; i < elements.size(); ++i) {
-      // Elements are listed from the highest to the lowest index.
-      unsigned elemIndex = arrayRefType.getNumElements() - i - 1;
-      Value elemAddr = createByteOffset(rewriter, op.getLoc(), alloc,
-                                        int32_t(elemIndex * stride));
-      storeValue(rewriter, op.getLoc(), elements[i], elemAddr,
-                 arrayRefType.getElementType(), dataLayout);
-    }
-    rewriter.replaceOp(op, alloc);
+    Type type = op.getType().getType();
+    auto size = LLVM::ConstantOp::create(
+        rewriter, op.getLoc(), rewriter.getI64Type(), getTypeSize(type));
+    rewriter.replaceOpWithNewOp<LLVM::AllocaOp>(
+        op, LLVM::LLVMPointerType::get(getContext()), rewriter.getI8Type(),
+        size, getTypeAlignment(type));
     return success();
   }
 };
 
-struct ArrayRefGetOpLowering : public ArcLayoutPattern<ArrayRefGetOp> {
+struct RefFromStateOpLowering : public OpConversionPattern<RefFromStateOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(RefFromStateOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, adaptor.getState());
+    return success();
+  }
+};
+
+struct RefArrayElementOpLowering : public ArcLayoutPattern<RefArrayElementOp> {
   using ArcLayoutPattern::ArcLayoutPattern;
 
   LogicalResult
-  matchAndRewrite(ArrayRefGetOp op, OpAdaptor adaptor,
+  matchAndRewrite(RefArrayElementOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     auto loc = op.getLoc();
-    ArrayRefType arrayRefType = cast<ArrayRefType>(op.getInput().getType());
+    hw::ArrayType arrayType = getArrayType(op.getInput().getType());
     auto i64Ty = rewriter.getI64Type();
-    uint64_t stride = getArrayStride(arrayRefType);
-    assert(!isa<ArrayRefType>(arrayRefType.getElementType()));
 
-    Value strideVal = LLVM::ConstantOp::create(rewriter, loc, i64Ty, stride);
-    Value byteOffset =
-        LLVM::MulOp::create(rewriter, loc, adaptor.getIndex(), strideVal);
-    // Defend against out-of-bounds accesses. What we return is undefined in the
-    // case of OOB.
-    uint64_t lastElementByteOffset =
-        stride * (arrayRefType.getNumElements() - 1);
-    Value lastElementByteOffsetVal =
-        LLVM::ConstantOp::create(rewriter, loc, i64Ty, lastElementByteOffset);
-    Value clampedOffset = LLVM::UMinOp::create(rewriter, loc, i64Ty, byteOffset,
-                                               lastElementByteOffsetVal);
-    Value elemAddr =
-        createByteOffset(rewriter, loc, adaptor.getInput(), clampedOffset);
-    Value loaded = loadValue(rewriter, loc, elemAddr, op.getValue().getType(),
-                             *getTypeConverter(), dataLayout);
-    rewriter.replaceOp(op, loaded);
-    return success();
-  }
-};
-
-struct ArrayRefInjectOpLowering : public ArcLayoutPattern<ArrayRefInjectOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-
-  LogicalResult
-  matchAndRewrite(ArrayRefInjectOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    auto loc = op.getLoc();
-    ArrayRefType arrayRefType = cast<ArrayRefType>(op.getInput().getType());
-    assert(!isa<ArrayRefType>(arrayRefType.getElementType()));
-    auto i64Ty = rewriter.getI64Type();
-    uint64_t stride = getArrayStride(arrayRefType);
-
-    Value strideVal = LLVM::ConstantOp::create(rewriter, loc, i64Ty, stride);
-    Value byteOffset =
-        LLVM::MulOp::create(rewriter, loc, adaptor.getIndex(), strideVal);
-    Value totalSize = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
-                                               getTypeSize(arrayRefType));
-    // Defend against out-of-bounds accesses. We must avoid corrupting the
+    // Clamp the index to the last element to never access memory outside the
     // array.
-    Value isInbounds = LLVM::ICmpOp::create(
-        rewriter, loc, LLVM::ICmpPredicate::ult, byteOffset, totalSize);
-    scf::IfOp::create(rewriter, loc, isInbounds, [&](OpBuilder &b, Location) {
-      Value elemAddr = createByteOffset(b, loc, adaptor.getInput(), byteOffset);
-      storeValue(b, loc, adaptor.getElement(), elemAddr,
-                 arrayRefType.getElementType(), dataLayout);
-      scf::YieldOp::create(b, loc);
-    });
-
-    // Inject is pure; returns the same pointer (input buffer is modified
-    // in-place and the pointer is forwarded as the result).
-    rewriter.replaceOp(op, adaptor.getInput());
-    return success();
-  }
-};
-
-struct ArrayRefSliceOpLowering : public ArcLayoutPattern<ArrayRefSliceOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-
-  LogicalResult
-  matchAndRewrite(ArrayRefSliceOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    auto loc = op.getLoc();
-    ArrayRefType inputType = cast<ArrayRefType>(op.getInput().getType());
-    ArrayRefType resultType = cast<ArrayRefType>(op.getOutput().getType());
-    auto i64Ty = rewriter.getI64Type();
-    uint64_t stride = getArrayStride(inputType);
-
-    // Ensure the slice doesn't go out of bounds.
-    size_t maxLowIndex =
-        inputType.getNumElements() - resultType.getNumElements();
-    Value maxLowIndexVal =
-        LLVM::ConstantOp::create(rewriter, loc, i64Ty, maxLowIndex);
-    Value clampedLowIndex = LLVM::UMinOp::create(
-        rewriter, loc, i64Ty, adaptor.getLowIndex(), maxLowIndexVal);
-
-    // Byte offset = lowIndex * stride.
-    Value strideVal = LLVM::ConstantOp::create(rewriter, loc, i64Ty, stride);
-    Value byteOffset =
-        LLVM::MulOp::create(rewriter, loc, clampedLowIndex, strideVal);
+    Value maxIndex = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
+                                              arrayType.getNumElements() - 1);
+    Value index = LLVM::UMinOp::create(rewriter, loc, i64Ty, adaptor.getIndex(),
+                                       maxIndex);
+    Value stride = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
+                                            getArrayStride(arrayType));
+    Value offset = LLVM::MulOp::create(rewriter, loc, index, stride);
     rewriter.replaceOp(
-        op, createByteOffset(rewriter, loc, adaptor.getInput(), byteOffset));
+        op, createByteOffset(rewriter, loc, adaptor.getInput(), offset));
     return success();
   }
 };
 
-struct ArrayRefCopyOpLowering : public ArcLayoutPattern<ArrayRefCopyOp> {
+struct RefArraySliceOpLowering : public ArcLayoutPattern<RefArraySliceOp> {
   using ArcLayoutPattern::ArcLayoutPattern;
 
   LogicalResult
-  matchAndRewrite(ArrayRefCopyOp op, OpAdaptor adaptor,
+  matchAndRewrite(RefArraySliceOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     auto loc = op.getLoc();
-    ArrayRefType arrayRefType = cast<ArrayRefType>(op.getInput().getType());
-    Value size = LLVM::ConstantOp::create(rewriter, loc, rewriter.getI64Type(),
-                                          getTypeSize(arrayRefType));
-    // Use a memmove rather than a memcpy just in case the arrays alias.
-    LLVM::MemmoveOp::create(rewriter, loc, adaptor.getInput(),
-                            adaptor.getSource(), size,
-                            /*isVolatile=*/false);
+    hw::ArrayType inputType = getArrayType(op.getInput().getType());
+    hw::ArrayType resultType = getArrayType(op.getResult().getType());
+    auto i64Ty = rewriter.getI64Type();
+
+    // Clamp the low index such that the slice never extends beyond the end of
+    // the input.
+    Value maxLowIndex = LLVM::ConstantOp::create(
+        rewriter, loc, i64Ty,
+        inputType.getNumElements() - resultType.getNumElements());
+    Value lowIndex = LLVM::UMinOp::create(rewriter, loc, i64Ty,
+                                          adaptor.getLowIndex(), maxLowIndex);
+    Value stride = LLVM::ConstantOp::create(rewriter, loc, i64Ty,
+                                            getArrayStride(inputType));
+    Value offset = LLVM::MulOp::create(rewriter, loc, lowIndex, stride);
+    rewriter.replaceOp(
+        op, createByteOffset(rewriter, loc, adaptor.getInput(), offset));
+    return success();
+  }
+};
+
+struct RefFieldOpLowering : public ArcLayoutPattern<RefFieldOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefFieldOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto offset = dataLayout.getFieldOffset(op.getInput().getType().getType(),
+                                            op.getFieldIndex());
+    assert(offset && "struct should be storable");
+    rewriter.replaceOp(op,
+                       createByteOffset(rewriter, op.getLoc(),
+                                        adaptor.getInput(), int32_t(*offset)));
+    return success();
+  }
+};
+
+/// Casting the kind of a reference does not change the referenced memory.
+struct RefKindCastOpLowering : public OpConversionPattern<RefKindCastOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(RefKindCastOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
     rewriter.replaceOp(op, adaptor.getInput());
     return success();
   }
 };
 
-struct ArrayRefToLLVMArrayOpLowering
+struct RefLoadOpLowering : public ArcLayoutPattern<RefLoadOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefLoadOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, loadValue(rewriter, op.getLoc(), adaptor.getRef(),
+                                     op.getType(), *getTypeConverter(),
+                                     dataLayout));
+    return success();
+  }
+};
+
+struct RefStoreOpLowering : public ArcLayoutPattern<RefStoreOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefStoreOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    storeValue(rewriter, op.getLoc(), adaptor.getValue(), adaptor.getRef(),
+               op.getValue().getType(), dataLayout);
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
+struct RefCopyOpLowering : public ArcLayoutPattern<RefCopyOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefCopyOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Value size =
+        LLVM::ConstantOp::create(rewriter, op.getLoc(), rewriter.getI64Type(),
+                                 getTypeSize(op.getDest().getType().getType()));
+    // Use a memmove rather than a memcpy since the references may alias.
+    rewriter.replaceOpWithNewOp<LLVM::MemmoveOp>(
+        op, adaptor.getDest(), adaptor.getSource(), size, /*isVolatile=*/false);
+    return success();
+  }
+};
+
+struct RefGlobalOpLowering : public ArcLayoutPattern<RefGlobalOp> {
+  using ArcLayoutPattern::ArcLayoutPattern;
+
+  LogicalResult
+  matchAndRewrite(RefGlobalOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    uint64_t size = getTypeSize(op.getType());
+    SmallVector<uint8_t> bytes(size, 0);
+    if (failed(packConstant(op.getValue(), op.getType(), dataLayout, bytes, 0)))
+      return rewriter.notifyMatchFailure(op, "unsupported constant");
+
+    auto i8Ty = rewriter.getI8Type();
+    SmallVector<APInt> byteValues;
+    for (uint8_t byte : bytes)
+      byteValues.emplace_back(8, byte);
+    auto initializer = DenseElementsAttr::get(
+        RankedTensorType::get({static_cast<int64_t>(size)}, i8Ty), byteValues);
+    rewriter.replaceOpWithNewOp<LLVM::GlobalOp>(
+        op, LLVM::LLVMArrayType::get(i8Ty, size), /*isConstant=*/true,
+        LLVM::Linkage::Internal, op.getSymName(), initializer,
+        getTypeAlignment(op.getType()));
+    return success();
+  }
+};
+
+struct RefGetGlobalOpLowering : public OpConversionPattern<RefGetGlobalOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(RefGetGlobalOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOpWithNewOp<LLVM::AddressOfOp>(
+        op, LLVM::LLVMPointerType::get(getContext()), op.getGlobalAttr());
+    return success();
+  }
+};
+
+/// Lowers casts from array references to LLVM arrays by loading the array.
+struct RefToLLVMArrayOpLowering
     : public ArcLayoutPattern<UnrealizedConversionCastOp> {
   using ArcLayoutPattern::ArcLayoutPattern;
 
   LogicalResult
   matchAndRewrite(UnrealizedConversionCastOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto arrayRefType = dyn_cast<ArrayRefType>(op.getOperand(0).getType());
-    if (!arrayRefType || !isa<LLVM::LLVMArrayType>(op.getResult(0).getType()))
+    auto refType = dyn_cast<RefType>(op.getOperand(0).getType());
+    if (!refType || !isa<LLVM::LLVMArrayType>(op.getResult(0).getType()))
       return failure();
 
-    auto arrayType = getArrayType(arrayRefType);
+    auto arrayType = getArrayType(refType);
     if (getTypeConverter()->convertType(arrayType) != op.getResult(0).getType())
       return rewriter.notifyMatchFailure(op, "result type mismatch");
     Value loaded = loadValue(rewriter, op.getLoc(), adaptor.getInputs().front(),
                              arrayType, *getTypeConverter(), dataLayout);
     rewriter.replaceOp(op, loaded);
-    return success();
-  }
-};
-
-struct ArrayRefToArrayOpLowering : public ArcLayoutPattern<ArrayRefToArrayOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-
-  LogicalResult
-  matchAndRewrite(ArrayRefToArrayOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    Value loaded =
-        loadValue(rewriter, op.getLoc(), adaptor.getInput(),
-                  op.getResult().getType(), *getTypeConverter(), dataLayout);
-    rewriter.replaceOp(op, loaded);
-    return success();
-  }
-};
-
-struct ArrayRefFromArrayOpLowering
-    : public ArcLayoutPattern<ArrayRefFromArrayOp> {
-  using ArcLayoutPattern::ArcLayoutPattern;
-
-  LogicalResult
-  matchAndRewrite(ArrayRefFromArrayOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    storeValue(rewriter, op.getLoc(), adaptor.getArray(), adaptor.getInput(),
-               op.getArray().getType(), dataLayout);
-    rewriter.replaceOp(op, adaptor.getInput());
     return success();
   }
 };
@@ -1844,12 +1799,11 @@ void LowerArcToLLVMPass::runOnOperation() {
   ArcDataLayout dataLayout(getOperation());
 
   // Add `dereferenceable(<N>)` attributes to all function arguments that take
-  // ArrayRefTypes.
+  // references.
   for (func::FuncOp func : getOperation().getOps<func::FuncOp>()) {
     for (int i = 0, e = func.getNumArguments(); i != e; ++i) {
-      if (auto arrayRefType =
-              dyn_cast<ArrayRefType>(func.getArgumentTypes()[i])) {
-        size_t byteWidth = *dataLayout.getTypeSize(arrayRefType);
+      if (auto refType = dyn_cast<RefType>(func.getArgumentTypes()[i])) {
+        size_t byteWidth = *dataLayout.getTypeSize(refType.getType());
         Builder builder(&getContext());
         func.setArgAttr(i, LLVM::LLVMDialect::getDereferenceableAttrName(),
                         builder.getI64IntegerAttr(byteWidth));
@@ -1906,16 +1860,16 @@ void LowerArcToLLVMPass::runOnOperation() {
     // LLHD time is represented as i64 femtoseconds.
     return IntegerType::get(type.getContext(), 64);
   });
-  converter.addConversion([&](ArrayRefType type) {
+  converter.addConversion([&](RefType type) {
     return LLVM::LLVMPointerType::get(type.getContext());
   });
 
-  // Convert an UnrealizedConversionCastOp from !arc.arrayref<T> to
+  // Convert an UnrealizedConversionCastOp from !arc.ref<!hw.array<T>> to
   // !llvm.array<T>. These are inserted by the InsertRuntime pass.
   target.addDynamicallyLegalOp<UnrealizedConversionCastOp>([&](Operation *op) {
     Type src = op->getOperand(0).getType();
     Type dst = op->getResult(0).getType();
-    bool needsConvert = isa<ArrayRefType>(src) && isa<LLVM::LLVMArrayType>(dst);
+    bool needsConvert = isa<RefType>(src) && isa<LLVM::LLVMArrayType>(dst);
     return !needsConvert;
   });
 
@@ -1968,25 +1922,28 @@ void LowerArcToLLVMPass::runOnOperation() {
     SeqConstClockLowering,
     SetNextWakeupOpLowering,
     SimSetTimeOpLowering,
+    RefFromStateOpLowering,
+    RefGetGlobalOpLowering,
+    RefKindCastOpLowering,
     StateReadOpLowering,
     ContextStateOffsetOpLowering,
+    StateWriteOpLowering,
     TerminateOpLowering,
     TimeToIntOpLowering,
     ZeroCountOpLowering
   >(converter, &getContext());
   patterns.add<
-    ArrayRefAllocOpLowering,
-    ArrayRefCopyOpLowering,
-    ArrayRefCreateOpLowering,
-    ArrayRefFromArrayOpLowering,
-    ArrayRefGetOpLowering,
-    ArrayRefInjectOpLowering,
-    ArrayRefSliceOpLowering,
-    ArrayRefToArrayOpLowering,
-    ArrayRefToLLVMArrayOpLowering,
     MemoryReadOpLowering,
     MemoryWriteOpLowering,
-    StateWriteOpLowering
+    RefAllocOpLowering,
+    RefArrayElementOpLowering,
+    RefArraySliceOpLowering,
+    RefCopyOpLowering,
+    RefFieldOpLowering,
+    RefGlobalOpLowering,
+    RefLoadOpLowering,
+    RefStoreOpLowering,
+    RefToLLVMArrayOpLowering
   >(converter, &getContext(), dataLayout);
   // clang-format on
   patterns.add<ExecuteOp>(convert);

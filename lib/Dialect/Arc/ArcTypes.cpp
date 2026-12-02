@@ -19,9 +19,6 @@ using namespace circt;
 using namespace arc;
 using namespace mlir;
 
-static ParseResult parseXInDimList(AsmParser &p, Type &elementType);
-static void printXInDimList(AsmPrinter &p, Type elementType);
-
 #define GET_TYPEDEF_CLASSES
 #include "circt/Dialect/Arc/ArcTypes.cpp.inc"
 
@@ -39,44 +36,12 @@ StateType::verify(llvm::function_ref<InFlightDiagnostic()> emitError,
   return success();
 }
 
-size_t ArrayRefType::getNumElements() const { return getSize(); }
-
-std::optional<int64_t> ArrayRefType::getBitWidth() const {
-  auto elementBitWidth = hw::getBitWidth(getElementType());
-  if (elementBitWidth < 0)
-    return std::nullopt;
-  int64_t numElements = getNumElements();
-  if (numElements < 0)
-    return std::nullopt;
-  return numElements * elementBitWidth;
-}
-
-ShapedType ArrayRefType::cloneWith(std::optional<ArrayRef<int64_t>> shape,
-                                   Type elementType) const {
-  llvm_unreachable("ArrayRefType::cloneWith not implemented!");
-}
-
-bool ArrayRefType::hasRank() const { return true; }
-
-ArrayRef<int64_t> ArrayRefType::getShape() const {
-  const uint64_t &size = getImpl()->size;
-  return ArrayRef<int64_t>(reinterpret_cast<const int64_t *>(&size), 1);
-}
-
-static ParseResult parseXInDimList(AsmParser &p, Type &elementType) {
-  return failure(p.parseXInDimensionList() || p.parseType(elementType));
-}
-
-static void printXInDimList(AsmPrinter &p, Type elementType) {
-  p << "x" << elementType;
-}
-
 LogicalResult
-ArrayRefType::verify(llvm::function_ref<InFlightDiagnostic()> emitError,
-                     Type elementType, uint64_t size) {
-  if (size == 0) {
-    return emitError() << "must have nonzero element count";
-  }
+RefType::verify(llvm::function_ref<InFlightDiagnostic()> emitError, Type type,
+                RefKind kind) {
+  if (!ArcDataLayout::isStorable(type))
+    return emitError() << "referenced type must be storable in memory; got "
+                       << type;
   return success();
 }
 

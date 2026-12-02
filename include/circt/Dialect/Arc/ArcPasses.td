@@ -232,7 +232,7 @@ def LowerCoroutinesPass : Pass<"arc-lower-coroutines", "mlir::ModuleOp"> {
 }
 
 def LowerArrays : Pass<"arc-lower-arrays", "mlir::ModuleOp"> {
-  let summary = "Lower arrays to use bufferized arrayrefs";
+  let summary = "Lower arrays to buffers accessed through references";
   let dependentDialects = ["arc::ArcDialect"];
 }
 

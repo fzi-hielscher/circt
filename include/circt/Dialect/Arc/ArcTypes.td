@@ -12,6 +12,7 @@
 include "circt/Dialect/Arc/ArcDialect.td"
 include "mlir/IR/AttrTypeBase.td"
 include "mlir/IR/BuiltinTypeInterfaces.td"
+include "mlir/IR/EnumAttr.td"
 include "mlir/IR/OpBase.td"
 include "circt/Dialect/HW/HWTypeInterfaces.td"
 
@@ -78,34 +79,78 @@ def CoroutineStateType : ArcTypeDef<"CoroutineState"> {
   let assemblyFormat = "`<` $coroutine `>`";
 }
 
-def ArrayRefType : ArcTypeDef<"ArrayRef", [
-  DeclareTypeInterfaceMethods<BitWidthTypeInterface>,
-  DeclareTypeInterfaceMethods<ShapedTypeInterface>
-]> {
-  let summary = "array reference";
+def RefKindLocal : I32EnumAttrCase<"Local", 0, "local">;
+def RefKindState : I32EnumAttrCase<"State", 1, "state">;
+def RefKindTracedState : I32EnumAttrCase<"TracedState", 2, "traced_state">;
+def RefKindReadonly : I32EnumAttrCase<"Readonly", 3, "readonly">;
+def RefKind : I32EnumAttr<"RefKind", "owner of the memory behind a reference",
+    [RefKindLocal, RefKindState, RefKindTracedState, RefKindReadonly]> {
+  let cppNamespace = "circt::arc";
+  let genSpecializedAttr = 0;
+}
+
+def RefType : ArcTypeDef<"Ref"> {
+  let summary = "reference to a value in memory";
   let description = [{
-    An array reference is a reference (pointer) to an array of values.
+    A reference (pointer) to a value of the wrapped type stored in memory. The
+    value is laid out in memory according to the Arc data layout. The kind of a
+    reference identifies the owner of the referenced memory:
+
+    - `local`: a buffer owned by the IR, created by `arc.ref.alloc`.
+    - `state`: memory in the model state owned by the model instance.
+    - `traced_state`: memory in the model state that may cover traced signals.
+      Every write through such a reference is recorded by trace
+      instrumentation. A reference that is narrowed to untraced data may be
+      refined to `state`.
+    - `readonly`: an immutable borrow of memory of any other kind, or a
+      reference to a constant created by `arc.ref.get_global`. Writing through
+      the reference is not allowed, but the referenced memory may still change
+      through other references.
+
+    References derived from another reference, for example array elements or
+    struct fields, have the same kind as the reference they are derived from.
   }];
-  let mnemonic = "arrayref";
-  let parameters = (ins
-    "::mlir::Type":$elementType,
-    "uint64_t":$size
-  );
+  let mnemonic = "ref";
+  let parameters = (ins "::mlir::Type":$type, EnumParameter<RefKind>:$kind);
+  let assemblyFormat = "`<` $type `,` $kind `>`";
+  let genVerifyDecl = 1;
 
   let builders = [
-    TypeBuilderWithInferredContext<(ins "Type":$elementType, "uint64_t":$size), [{
-      auto *ctx = elementType.getContext();
-      return $_get(ctx, elementType, size);
+    TypeBuilderWithInferredContext<(ins "::mlir::Type":$type,
+                                        "RefKind":$kind), [{
+      return $_get(type.getContext(), type, kind);
     }]>
   ];
 
-  let assemblyFormat = "`<` $size `` custom<XInDimList>($elementType) `>`";
-
-  let genVerifyDecl = 1;
-
   let extraClassDeclaration = [{
-    size_t getNumElements() const;
+    /// Return whether values may be written through this reference.
+    bool isWritable() const {
+      return getKind() != RefKind::Readonly;
+    }
+
+    /// Return whether this reference points into the model state.
+    bool isState() const {
+      return getKind() == RefKind::State ||
+             getKind() == RefKind::TracedState;
+    }
+
+    /// Return a reference of the same kind to a value of type `type`.
+    RefType withType(::mlir::Type type) const {
+      return RefType::get(type, getKind());
+    }
   }];
 }
+
+// A reference to a value whose type satisfies `pred`.
+class RefOf<Pred pred, string summary> : Type<
+  And<[
+    CPred<"::llvm::isa<::circt::arc::RefType>($_self)">,
+    SubstLeaves<"$_self",
+                "::llvm::cast<::circt::arc::RefType>($_self).getType()", pred>
+  ]>,
+  "reference to " # summary, "::circt::arc::RefType">;
+
+def ArrayRefType : RefOf<CPred<"::llvm::isa<::circt::hw::ArrayType>($_self)">,
+                         "an array">;
 
 #endif // CIRCT_DIALECT_ARC_ARCTYPES_TD

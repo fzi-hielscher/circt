@@ -508,7 +508,7 @@ def RootOutputOp : ArcOp<"root_output", [
 // Storage Access
 //===----------------------------------------------------------------------===//
 
-def AllocatableType : AnyTypeOf<[StateType, MemoryType, ArrayRefType]>;
+def AllocatableType : AnyTypeOf<[StateType, MemoryType]>;
 
 def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
   let summary = "Access an allocated state or memory";
@@ -1421,145 +1421,199 @@ def RuntimeModelOp : ArcOp<"runtime.model", [
 }
 
 //===----------------------------------------------------------------------===//
-// ArrayRef ops
+// Reference ops
 //===----------------------------------------------------------------------===//
 //
-// Ops that deal with bufferized arrays. The !hw.array type has value semantics;
-// the !arc.arrayref type is the equivalent but with reference semantics.
+// Ops that operate on values stored in memory through `!arc.ref` references.
+// References are created by allocating a buffer, by viewing a state or a
+// global constant, or by viewing a part of another reference. Data is moved in
+// and out of memory with explicit load, store, and copy operations. None of the
+// operations return a new version of a written reference; writes are side
+// effects on the referenced memory.
 
-def ArrayRefAllocOp : ArcOp<"arrayref.alloc", []> {
-  let summary = "array allocation";
+def RefAllocOp : ArcOp<"ref.alloc"> {
+  let summary = "allocate a buffer";
   let description = [{
-    Allocates an array on the stack. If `init` is set, the array is initialized
-    to this value. Otherwise the array's contents are undefined.
+    Allocates a buffer that can hold a value of the referenced type and returns
+    a reference to it. The buffer's contents are undefined until written. The
+    buffer does not alias any other memory.
   }];
-  let arguments = (ins OptionalAttr<ArrayAttr>:$init);
-  let results = (outs ArrayRefType:$output);
-  let assemblyFormat = "attr-dict (`init` `(` $init^ `)`)? `:` type($output)";
+  let results = (outs Res<RefType, "",
+                          [MemAlloc<AutomaticAllocationScopeResource>]>:$result);
+  let assemblyFormat = "attr-dict `:` qualified(type($result))";
   let hasVerifier = 1;
 }
 
-def ArrayRefGetOp : ArcOp<"arrayref.get", [
-  MemoryEffects<[MemRead]>,
-  TypesMatchWith<"array element type matches the result type", "input", "value",
-                 "cast<ArrayRefType>($_self).getElementType()">
+def RefFromStateOp : ArcOp<"ref.from_state", [
+  Pure,
+  TypesMatchWith<"result references the state's value type",
+                 "state", "result",
+                 "RefType::get(cast<StateType>($_self).getType(), "
+                 "RefKind::State)">
 ]> {
-  let summary = "array get";
+  let summary = "view a state as a reference";
   let description = [{
-    Loads a single value from an arrayref.
+    Returns a reference to the value held in a state. Reads and writes through
+    the reference access the state directly.
+  }];
+  let arguments = (ins StateType:$state);
+  let results = (outs RefType:$result);
+  let assemblyFormat = "$state attr-dict `:` qualified(type($state))";
+}
+
+def RefArrayElementOp : ArcOp<"ref.array_element", [
+  Pure,
+  TypesMatchWith<"result references the array's element type",
+                 "input", "result",
+                 "cast<RefType>($_self).withType(cast<hw::ArrayType>("
+                 "cast<RefType>($_self).getType()).getElementType())">
+]> {
+  let summary = "reference an element of an array";
+  let description = [{
+    Returns a reference to the element at `index` of the referenced array. If
+    the index is out of bounds, the result references an unspecified element of
+    the array. It never references memory outside the array.
   }];
   let arguments = (ins ArrayRefType:$input, Index:$index);
-  let results = (outs AnyType:$value);
+  let results = (outs RefType:$result);
   let assemblyFormat = [{
-    $input `[` $index `]` attr-dict `:` type($input) `->` type($value)
+    $input `[` $index `]` attr-dict `:` qualified(type($input))
   }];
 }
 
-def ArrayRefInjectOp : ArcOp<"arrayref.inject", [
-  MemoryEffects<[MemRead, MemWrite]>,
-  AllTypesMatch<["input", "output"]>,
-  TypesMatchWith<"element type matches input element type", "input", "element",
-                 "cast<ArrayRefType>($_self).getElementType()">
-]> {
-  let summary = "array inject";
-  let description = [{
-    Stores a single value into an arrayref.
-  }];
-  let arguments = (ins ArrayRefType:$input, Index:$index, AnyType:$element);
-  let results = (outs ArrayRefType:$output);
-  let assemblyFormat = [{
-    $input `[` $index `]` `,` $element attr-dict `:` type($input) `,` type($element) `->` type($output)
-  }];
-}
-
-def ArrayRefSliceOp : ArcOp<"arrayref.slice", [
+def RefFieldOp : ArcOp<"ref.field", [
   Pure,
-  AllElementTypesMatch<["input", "output"]>
+  DeclareOpInterfaceMethods<InferTypeOpInterface>
 ]> {
-  let summary = "array slice";
+  let summary = "reference a field of a struct";
   let description = [{
-    Slices an array into a sub-array, returning a view into the original array.
+    Returns a reference to the field `field` of the referenced struct.
+  }];
+  let arguments = (ins RefOf<CPred<"::llvm::isa<::circt::hw::StructType>($_self)">,
+                             "a struct">:$input,
+                       StrAttr:$field);
+  let results = (outs RefType:$result);
+  let assemblyFormat = [{
+    $input `[` $field `]` attr-dict `:` qualified(type($input))
+  }];
+  let extraClassDeclaration = [{
+    /// Return the index of the referenced field within the struct.
+    unsigned getFieldIndex();
+  }];
+}
+
+def RefKindCastOp : ArcOp<"ref.kind_cast", [Pure]> {
+  let summary = "change the kind of a reference";
+  let description = [{
+    Returns a reference to the same memory with a different kind. This is used
+    to borrow memory as `readonly`, and to refine a `traced_state` reference
+    that has been narrowed to untraced data to a `state` reference. A cast must
+    not convert between buffers owned by the IR and the model state, and must
+    not make immutable memory writable.
+  }];
+  let arguments = (ins RefType:$input);
+  let results = (outs RefType:$result);
+  let assemblyFormat = [{
+    $input attr-dict `:` qualified(type($input)) `to` qualified(type($result))
+  }];
+  let hasVerifier = 1;
+  let hasFolder = 1;
+}
+
+def RefArraySliceOp : ArcOp<"ref.array_slice", [Pure]> {
+  let summary = "reference a slice of an array";
+  let description = [{
+    Returns a reference to the sub-array of the referenced array that starts at
+    `lowIndex`. The number of elements is given by the result type. If the
+    slice extends beyond the end of the input, the result references an
+    unspecified slice of the array. It never references memory outside the
+    array.
   }];
   let arguments = (ins ArrayRefType:$input, Index:$lowIndex);
-  let results = (outs ArrayRefType:$output);
+  let results = (outs ArrayRefType:$result);
   let assemblyFormat = [{
-    $input`[`$lowIndex`]` attr-dict `:` functional-type($input, $output)
+    $input `[` $lowIndex `]` attr-dict `:`
+    qualified(type($input)) `->` qualified(type($result))
   }];
+  let hasVerifier = 1;
 }
 
-def ArrayRefCopyOp : ArcOp<"arrayref.copy", [
-  MemoryEffects<[MemRead, MemWrite]>,
-  SameOperandsAndResultType,
+def RefLoadOp : ArcOp<"ref.load", [
+  TypesMatchWith<"result type matches the referenced type",
+                 "ref", "result", "cast<RefType>($_self).getType()">
 ]> {
-  let summary = "array copy";
-  let description = [{
-    Copies the content of one array into another array. Returns the input array.
-  }];
-  let arguments = (ins ArrayRefType:$input, ArrayRefType:$source);
-  let results = (outs ArrayRefType:$output);
-  let assemblyFormat = [{
-    $input `=` $source attr-dict `:` type($input)
-  }];
+  let summary = "load a value from memory";
+  let arguments = (ins Arg<RefType, "", [MemRead]>:$ref);
+  let results = (outs AnyType:$result);
+  let assemblyFormat = "$ref attr-dict `:` qualified(type($ref))";
 }
 
-def ArrayRefCreateOp : ArcOp<"arrayref.create", [
-  MemoryEffects<[MemWrite]>,
-  AllTypesMatch<["input", "output"]>,
-  TypesMatchWith<"operand types match element type",
-                 "output", "elements", "SmallVector<Type, 2>("
-                 "cast<ArrayRefType>($_self).getNumElements(), "
-                 "cast<ArrayRefType>($_self).getElementType())">
+def RefStoreOp : ArcOp<"ref.store", [
+  TypesMatchWith<"value type matches the referenced type",
+                 "ref", "value", "cast<RefType>($_self).getType()">
 ]> {
-  let summary = "array create";
-  let description = [{
-    Creates an array from a list of values. The values are ordered from
-    most significant to least significant (the same as `hw.array_create`).
-
-    The `input` array is populated with `elements` and is returned.
-  }];
-  let arguments = (ins ArrayRefType:$input, Variadic<AnyType>:$elements);
-  let results = (outs ArrayRefType:$output);
-  let assemblyFormat = [{
-    $input `=` $elements attr-dict `:` type($output)
-  }];
+  let summary = "store a value to memory";
+  let arguments = (ins AnyType:$value, Arg<RefType, "", [MemWrite]>:$ref);
+  let assemblyFormat = "$value `,` $ref attr-dict `:` qualified(type($ref))";
+  let hasVerifier = 1;
 }
 
-def ArrayRefFromArrayOp : ArcOp<"arrayref.from_array", [
-  MemoryEffects<[MemWrite]>,
-  AllTypesMatch<["input", "output"]>,
-  TypesMatchWith<"array type matches output type",
-                 "array", "output",
-                 "ArrayRefType::get("
-                   "cast<hw::ArrayType>($_self).getElementType(), "
-                   "cast<hw::ArrayType>($_self).getNumElements())">
-]> {
-  let summary = "arrayref from array";
+def RefCopyOp : ArcOp<"ref.copy"> {
+  let summary = "copy a value from one location in memory to another";
   let description = [{
-    Populates an arrayref with the elements of an array.
+    Copies the value referenced by `source` into the memory referenced by
+    `dest`. The two references may alias and may be of different kinds, but
+    must reference values of the same type.
   }];
-  let arguments = (ins ArrayRefType:$input, ArrayType:$array);
-  let results = (outs ArrayRefType:$output);
+  let arguments = (ins
+    Arg<RefType, "", [MemWrite]>:$dest,
+    Arg<RefType, "", [MemRead]>:$source
+  );
   let assemblyFormat = [{
-    $input `=` $array attr-dict `:` type($output) `,` type($array)
+    $dest `,` $source attr-dict `:`
+    qualified(type($dest)) `,` qualified(type($source))
   }];
+  let hasVerifier = 1;
 }
 
-def ArrayRefToArrayOp : ArcOp<"arrayref.to_array", [
-  TypesMatchWith<"array type matches result type",
-                 "input", "result",
-                 "hw::ArrayType::get("
-                   "cast<ArrayRefType>($_self).getElementType(), "
-                   "cast<ArrayRefType>($_self).getNumElements())">
-]> {
-  let summary = "arrayref to array";
+def RefGlobalOp : ArcOp<"ref.global", [SymbolName, SymbolVisibility, Symbol]> {
+  let summary = "a constant value in memory";
   let description = [{
-    Creates an array from an arrayref.
+    Defines a constant value of type `type` in read-only memory. Use
+    `arc.ref.get_global` to obtain a reference to it. The `value` uses the same
+    format as `hw.constant` for integers and `hw.aggregate_constant` for arrays
+    and structs.
   }];
-  let arguments = (ins ArrayRefType:$input);
-  let results = (outs ArrayType:$result);
+  let arguments = (ins
+    SymbolNameAttr:$sym_name,
+    OptionalAttr<StrAttr>:$sym_visibility,
+    TypeAttr:$type,
+    AnyAttr:$value
+  );
   let assemblyFormat = [{
-    $input attr-dict `:` functional-type($input, $result)
+    ($sym_visibility^)? $sym_name attr-dict `:` $type `=` $value
   }];
+  let hasVerifier = 1;
+  let builders = [
+    OpBuilder<(ins "mlir::StringAttr":$sym_name, "mlir::Type":$type,
+                   "mlir::Attribute":$value), [{
+      build($_builder, $_state, sym_name, /*sym_visibility=*/{}, type, value);
+    }]>
+  ];
+}
+
+def RefGetGlobalOp : ArcOp<"ref.get_global", [
+  Pure,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
+]> {
+  let summary = "reference a constant value in memory";
+  let description = [{
+    Returns a `readonly` reference to the constant defined by an
+    `arc.ref.global`. The referenced memory never changes.
+  }];
+  let arguments = (ins FlatSymbolRefAttr:$global);
+  let results = (outs RefType:$result);
+  let assemblyFormat = "$global attr-dict `:` qualified(type($result))";
 }
 
 #endif // CIRCT_DIALECT_ARC_ARCOPS_TD

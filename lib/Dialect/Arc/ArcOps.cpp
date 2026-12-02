@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Dialect/Arc/ArcOps.h"
+#include "circt/Dialect/Arc/ArcDataLayout.h"
 #include "circt/Dialect/HW/HWOpInterfaces.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
@@ -881,28 +882,182 @@ LogicalResult ExecuteOp::verifyRegions() {
 }
 
 //===----------------------------------------------------------------------===//
-// ArrayRefAllocOp
+// RefAllocOp
 //===----------------------------------------------------------------------===//
 
-LogicalResult ArrayRefAllocOp::verify() {
-  if (auto init = getInit()) {
-    if (init->size() != getType().getNumElements()) {
-      return emitOpError("init size does not match array size; init had size ")
-             << init->size() << " but array has size "
-             << getType().getNumElements();
-    }
+LogicalResult RefAllocOp::verify() {
+  if (getType().getKind() != RefKind::Local)
+    return emitOpError("must produce a `local` reference");
+  return success();
+}
 
-    if (auto intTy = dyn_cast<IntegerType>(getType().getElementType())) {
-      unsigned elemBitwidth = intTy.getWidth();
-      for (Attribute attr : *init) {
-        auto intAttr = dyn_cast<IntegerAttr>(attr);
-        if (!intAttr || intAttr.getValue().getBitWidth() != elemBitwidth) {
-          return emitOpError("expected element to be of type ")
-                 << getType().getElementType();
-        }
-      }
-    }
+//===----------------------------------------------------------------------===//
+// RefFieldOp
+//===----------------------------------------------------------------------===//
+
+unsigned RefFieldOp::getFieldIndex() {
+  auto structType = cast<hw::StructType>(getInput().getType().getType());
+  return *structType.getFieldIndex(getField());
+}
+
+LogicalResult
+RefFieldOp::inferReturnTypes(MLIRContext *context, std::optional<Location> loc,
+                             ValueRange operands, DictionaryAttr attrs,
+                             mlir::PropertyRef properties, RegionRange regions,
+                             SmallVectorImpl<Type> &results) {
+  Adaptor adaptor(operands, attrs, properties, regions);
+  auto refType = dyn_cast<RefType>(adaptor.getInput().getType());
+  if (!refType)
+    return failure();
+  auto structType = dyn_cast<hw::StructType>(refType.getType());
+  if (!structType)
+    return failure();
+  auto fieldType = structType.getFieldType(adaptor.getField());
+  if (!fieldType)
+    return emitOptionalError(loc, "struct ", structType, " has no field '",
+                             adaptor.getField(), "'");
+  results.push_back(refType.withType(fieldType));
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// RefKindCastOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefKindCastOp::verify() {
+  auto inputType = getInput().getType();
+  auto resultType = getResult().getType();
+  if (inputType.getType() != resultType.getType())
+    return emitOpError("input and result must reference the same type");
+  auto from = inputType.getKind();
+  auto to = resultType.getKind();
+  if ((from == RefKind::Local && resultType.isState()) ||
+      (inputType.isState() && to == RefKind::Local))
+    return emitOpError("cannot cast between `local` and state references");
+  if (!inputType.isWritable() && resultType.isWritable())
+    return emitOpError("cannot make an immutable reference writable");
+  return success();
+}
+
+OpFoldResult RefKindCastOp::fold(FoldAdaptor adaptor) {
+  if (getInput().getType() == getType())
+    return getInput();
+  // Fold chains of casts into a single cast.
+  if (auto inputCast = getInput().getDefiningOp<RefKindCastOp>()) {
+    getInputMutable().assign(inputCast.getInput());
+    return getResult();
   }
+  return {};
+}
+
+//===----------------------------------------------------------------------===//
+// RefStoreOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefStoreOp::verify() {
+  if (!getRef().getType().isWritable())
+    return emitOpError("cannot write through a ")
+           << stringifyRefKind(getRef().getType().getKind()) << " reference";
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// RefCopyOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefCopyOp::verify() {
+  if (getDest().getType().getType() != getSource().getType().getType())
+    return emitOpError("destination and source must reference the same type");
+  if (!getDest().getType().isWritable())
+    return emitOpError("cannot write through a ")
+           << stringifyRefKind(getDest().getType().getKind()) << " reference";
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// RefArraySliceOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult RefArraySliceOp::verify() {
+  auto inputType = cast<hw::ArrayType>(getInput().getType().getType());
+  auto resultType = cast<hw::ArrayType>(getResult().getType().getType());
+  if (getInput().getType().getKind() != getResult().getType().getKind())
+    return emitOpError("input and result must be references of the same kind");
+  if (inputType.getElementType() != resultType.getElementType())
+    return emitOpError("element types of input and result must match");
+  if (resultType.getNumElements() > inputType.getNumElements())
+    return emitOpError("result cannot have more elements than input");
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// RefGlobalOp
+//===----------------------------------------------------------------------===//
+
+/// Check that `attr` describes a constant of type `type`, using the attribute
+/// format of `hw.constant` and `hw.aggregate_constant`.
+static LogicalResult
+verifyConstantValue(Attribute attr, Type type,
+                    function_ref<InFlightDiagnostic()> emitError) {
+  if (auto intType = dyn_cast<IntegerType>(type)) {
+    auto intAttr = dyn_cast<IntegerAttr>(attr);
+    if (!intAttr || intAttr.getValue().getBitWidth() != intType.getWidth())
+      return emitError() << "expected integer constant of type " << type
+                         << ", got " << attr;
+    return success();
+  }
+
+  auto fields = dyn_cast<ArrayAttr>(attr);
+  if (auto arrayType = dyn_cast<hw::ArrayType>(type)) {
+    if (!fields || fields.size() != arrayType.getNumElements())
+      return emitError() << "expected array constant with "
+                         << arrayType.getNumElements() << " elements, got "
+                         << attr;
+    for (auto field : fields)
+      if (failed(verifyConstantValue(field, arrayType.getElementType(),
+                                     emitError)))
+        return failure();
+    return success();
+  }
+
+  if (auto structType = dyn_cast<hw::StructType>(type)) {
+    auto elements = structType.getElements();
+    if (!fields || fields.size() != elements.size())
+      return emitError() << "expected struct constant with " << elements.size()
+                         << " fields, got " << attr;
+    for (auto [field, element] : llvm::zip(fields, elements))
+      if (failed(verifyConstantValue(field, element.type, emitError)))
+        return failure();
+    return success();
+  }
+
+  return emitError() << "unsupported constant type " << type;
+}
+
+LogicalResult RefGlobalOp::verify() {
+  if (!ArcDataLayout::isStorable(getType()))
+    return emitOpError("type must be storable in memory; got ") << getType();
+  return verifyConstantValue(getValue(), getType(),
+                             [&] { return emitOpError(); });
+}
+
+//===----------------------------------------------------------------------===//
+// RefGetGlobalOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult
+RefGetGlobalOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto global =
+      symbolTable.lookupNearestSymbolFrom<RefGlobalOp>(*this, getGlobalAttr());
+  if (!global)
+    return emitOpError("'")
+           << getGlobal() << "' does not reference a valid `arc.ref.global`";
+  if (getType().getKind() != RefKind::Readonly)
+    return emitOpError("must produce a `readonly` reference");
+  if (global.getType() != getType().getType())
+    return emitOpError("result type ")
+           << getType() << " does not match type " << global.getType()
+           << " of global '" << getGlobal() << "'";
   return success();
 }
 

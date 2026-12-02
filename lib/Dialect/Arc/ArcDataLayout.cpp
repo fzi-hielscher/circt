@@ -20,9 +20,6 @@ static std::optional<std::pair<Type, uint64_t>> getArrayShape(Type type) {
   if (auto arrayType = dyn_cast<hw::ArrayType>(type))
     return std::make_pair(arrayType.getElementType(),
                           uint64_t(arrayType.getNumElements()));
-  if (auto arrayRefType = dyn_cast<ArrayRefType>(type))
-    return std::make_pair(arrayRefType.getElementType(),
-                          uint64_t(arrayRefType.getNumElements()));
   return std::nullopt;
 }
 

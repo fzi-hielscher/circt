@@ -2,7 +2,7 @@
 // REQUIRES: arcilator-jit
 
 // End-to-end JIT execution test for aggregate element types in arrays,
-// validating support for HW structs and HW arrays in arc.arrayref.alloc
+// validating support for HW structs and HW arrays in array buffers
 // (including zero-initialization of nested aggregate attributes).
 
 // CHECK:      struct_v0 = 0

@@ -100,10 +100,6 @@ TEST_F(ArcDataLayoutTest, Arrays) {
   EXPECT_EQ(dl.getFieldOffset(array, 4), 8u);
   EXPECT_FALSE(dl.getFieldOffset(array, 5));
 
-  // Array references are laid out like the arrays they point to.
-  auto arrayRef = ArrayRefType::get(intType(9), 5);
-  EXPECT_EQ(dl.getTypeLayout(arrayRef), (TypeLayout{10, 2}));
-  EXPECT_EQ(dl.getFieldOffset(arrayRef, 4), 8u);
 }
 
 TEST_F(ArcDataLayoutTest, Structs) {

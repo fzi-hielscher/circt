@@ -9,6 +9,7 @@
 #ifndef CIRCT_DIALECT_ARC_ARCTYPES_H
 #define CIRCT_DIALECT_ARC_ARCTYPES_H
 
+#include "circt/Dialect/Arc/ArcDialect.h"
 #include "circt/Dialect/HW/HWTypeInterfaces.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"

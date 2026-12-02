@@ -47,6 +47,11 @@ using ::llvm::enumerate;
 // Pass Implementation
 //===----------------------------------------------------------------------===//
 
+/// Return the number of elements of the array referenced by `type`.
+static int getNumElements(Type type) {
+  return cast<ArrayType>(cast<RefType>(type).getType()).getNumElements();
+}
+
 namespace {
 struct LowerArraysPass : public arc::impl::LowerArraysBase<LowerArraysPass> {
   LowerArraysPass() = default;
@@ -64,9 +69,13 @@ Value asIndex(Value value, OpBuilder &builder) {
                                       value);
 }
 
-Value cloneArrayRef(Value value, OpBuilder &builder, Location loc) {
-  Value newAlloc = ArrayRefAllocOp::create(builder, loc, value.getType(), {});
-  return ArrayRefCopyOp::create(builder, loc, newAlloc, value);
+/// Allocate a new local buffer and copy the value referenced by `ref` into it.
+Value cloneRef(Value ref, OpBuilder &builder, Location loc) {
+  auto refType = cast<RefType>(ref.getType());
+  Value alloc = RefAllocOp::create(
+      builder, loc, RefType::get(refType.getType(), RefKind::Local));
+  RefCopyOp::create(builder, loc, alloc, ref);
+  return alloc;
 }
 
 struct ConvertFunc : public OpConversionPattern<func::FuncOp> {
@@ -118,15 +127,15 @@ struct ConvertReturn : public OpConversionPattern<func::ReturnOp> {
   LogicalResult
   matchAndRewrite(func::ReturnOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
+    // Copy every returned array into its sret buffer and return the buffer.
     func::FuncOp func = op->getParentOfType<func::FuncOp>();
     int sretIndex = 0;
     SmallVector<Value> newOperands;
     for (Value operand : adaptor.getOperands()) {
-      if (isa<ArrayRefType>(operand.getType())) {
+      if (isa<RefType>(operand.getType())) {
         Value arg = func.getArgument(sretIndex++);
-        Value copy =
-            ArrayRefCopyOp::create(rewriter, op.getLoc(), arg, operand);
-        newOperands.push_back(copy);
+        RefCopyOp::create(rewriter, op.getLoc(), arg, operand);
+        newOperands.push_back(arg);
       } else {
         newOperands.push_back(operand);
       }
@@ -147,10 +156,8 @@ struct ConvertCall : public OpConversionPattern<func::CallOp> {
       auto arrayType = dyn_cast<ArrayType>(resultType);
       if (!arrayType)
         continue;
-      auto arrayRefType = ArrayRefType::get(arrayType.getElementType(),
-                                            arrayType.getNumElements());
-      Value alloc =
-          ArrayRefAllocOp::create(rewriter, op.getLoc(), arrayRefType, {});
+      Value alloc = RefAllocOp::create(rewriter, op.getLoc(),
+                                       RefType::get(arrayType, RefKind::Local));
       newOperands.push_back(alloc);
     }
     for (Value operand : adaptor.getOperands()) {
@@ -172,20 +179,44 @@ struct ConvertCall : public OpConversionPattern<func::CallOp> {
   }
 };
 
+/// Lowers `hw.aggregate_constant` to a reference to a constant global. Globals
+/// are shared among all identical constants.
 struct ConvertAggregateConstant
     : public OpConversionPattern<AggregateConstantOp> {
-  using OpConversionPattern::OpConversionPattern;
+  using GlobalKey = std::pair<Type, Attribute>;
+
+  ConvertAggregateConstant(const TypeConverter &typeConverter,
+                           MLIRContext *context, SymbolTable &symbolTable,
+                           DenseMap<GlobalKey, RefGlobalOp> &globals)
+      : OpConversionPattern(typeConverter, context), symbolTable(symbolTable),
+        globals(globals) {}
 
   LogicalResult
   matchAndRewrite(AggregateConstantOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto newType =
-        cast<ArrayRefType>(getTypeConverter()->convertType(op.getType()));
-    Value newOp = ArrayRefAllocOp::create(rewriter, op.getLoc(), newType,
-                                          op.getFieldsAttr());
-    rewriter.replaceOp(op, newOp);
+    auto newType = cast<RefType>(getTypeConverter()->convertType(op.getType()));
+    auto &global = globals[{op.getType(), op.getFieldsAttr()}];
+    if (!global) {
+      OpBuilder::InsertionGuard guard(rewriter);
+      rewriter.setInsertionPointToStart(
+          &symbolTable.getOp()->getRegion(0).front());
+      global = RefGlobalOp::create(rewriter, op.getLoc(),
+                                   rewriter.getStringAttr("_arc_constant"),
+                                   op.getType(), op.getFieldsAttr());
+      symbolTable.insert(global);
+    }
+    // Copy the constant into a local buffer, since array values are owned by
+    // the IR and may be modified in place.
+    Value constant = RefGetGlobalOp::create(
+        rewriter, op.getLoc(),
+        RefType::get(newType.getType(), RefKind::Readonly),
+        global.getSymNameAttr());
+    rewriter.replaceOp(op, cloneRef(constant, rewriter, op.getLoc()));
     return success();
   }
+
+  SymbolTable &symbolTable;
+  DenseMap<GlobalKey, RefGlobalOp> &globals;
 };
 
 struct ConvertArrayGet : public OpConversionPattern<ArrayGetOp> {
@@ -194,11 +225,10 @@ struct ConvertArrayGet : public OpConversionPattern<ArrayGetOp> {
   LogicalResult
   matchAndRewrite(hw::ArrayGetOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    Type resultType = getTypeConverter()->convertType(op.getType());
     Value index = asIndex(op.getIndex(), rewriter);
-    Value newOp = ArrayRefGetOp::create(rewriter, op.getLoc(), resultType,
-                                        adaptor.getInput(), index);
-    rewriter.replaceOp(op, newOp);
+    Value element = RefArrayElementOp::create(rewriter, op.getLoc(),
+                                              adaptor.getInput(), index);
+    rewriter.replaceOpWithNewOp<RefLoadOp>(op, element);
     return success();
   }
 };
@@ -209,12 +239,13 @@ struct ConvertArrayInject : public OpConversionPattern<ArrayInjectOp> {
   LogicalResult
   matchAndRewrite(ArrayInjectOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
+    // Copy the input array before modifying it, since it may still be used.
     Value index = asIndex(op.getIndex(), rewriter);
-    Value dest = cloneArrayRef(adaptor.getInput(), rewriter, op.getLoc());
-    Value newOp =
-        ArrayRefInjectOp::create(rewriter, op.getLoc(), dest.getType(), dest,
-                                 index, adaptor.getElement());
-    rewriter.replaceOp(op, newOp);
+    Value dest = cloneRef(adaptor.getInput(), rewriter, op.getLoc());
+    Value element =
+        RefArrayElementOp::create(rewriter, op.getLoc(), dest, index);
+    RefStoreOp::create(rewriter, op.getLoc(), adaptor.getElement(), element);
+    rewriter.replaceOp(op, dest);
     return success();
   }
 };
@@ -229,9 +260,8 @@ struct ConvertArraySlice : public OpConversionPattern<ArraySliceOp> {
     // input buffer is immutable, so we don't need to copy it.
     Value index = asIndex(op.getLowIndex(), rewriter);
     Type destType = getTypeConverter()->convertType(op.getType());
-    Value newOp = ArrayRefSliceOp::create(rewriter, op.getLoc(), destType,
-                                          adaptor.getInput(), index);
-    rewriter.replaceOp(op, newOp);
+    rewriter.replaceOpWithNewOp<RefArraySliceOp>(op, destType,
+                                                 adaptor.getInput(), index);
     return success();
   }
 };
@@ -243,18 +273,18 @@ struct ConvertArrayConcat : public OpConversionPattern<ArrayConcatOp> {
   matchAndRewrite(ArrayConcatOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Type destType = getTypeConverter()->convertType(op.getType());
-    Value dest = ArrayRefAllocOp::create(rewriter, op.getLoc(), destType, {});
+    Value dest = RefAllocOp::create(rewriter, op.getLoc(), destType);
 
     // ArrayConcatOp's operands are ordered from most significant to least
     // significant.
-    int offset = cast<ArrayRefType>(destType).getNumElements();
+    int offset = getNumElements(destType);
     for (Value operand : adaptor.getOperands()) {
-      offset -= cast<ArrayRefType>(operand.getType()).getNumElements();
+      offset -= getNumElements(operand.getType());
       Value index =
           arith::ConstantIndexOp::create(rewriter, op.getLoc(), offset);
-      Value destSlice = ArrayRefSliceOp::create(rewriter, op.getLoc(),
+      Value destSlice = RefArraySliceOp::create(rewriter, op.getLoc(),
                                                 operand.getType(), dest, index);
-      ArrayRefCopyOp::create(rewriter, op.getLoc(), destSlice, operand);
+      RefCopyOp::create(rewriter, op.getLoc(), destSlice, operand);
     }
     assert(offset == 0);
     rewriter.replaceOp(op, dest);
@@ -269,26 +299,18 @@ struct ConvertArrayCreate : public OpConversionPattern<ArrayCreateOp> {
   matchAndRewrite(ArrayCreateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     Type newType = getTypeConverter()->convertType(op.getType());
-    Value alloc = ArrayRefAllocOp::create(rewriter, op.getLoc(), newType, {});
-    Value create = ArrayRefCreateOp::create(rewriter, op.getLoc(), newType,
-                                            alloc, adaptor.getInputs());
-    rewriter.replaceOp(op, create);
-    return success();
-  }
-};
-
-struct ConvertStorageGet : public OpConversionPattern<ContextStateOffsetOp> {
-  using OpConversionPattern::OpConversionPattern;
-
-  LogicalResult
-  matchAndRewrite(ContextStateOffsetOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    auto result = convertOpResultTypes(op, adaptor.getOperands(),
-                                       *getTypeConverter(), rewriter);
-    if (failed(result))
-      return failure();
-
-    rewriter.replaceOp(op, *result);
+    Value alloc = RefAllocOp::create(rewriter, op.getLoc(), newType);
+    // ArrayCreateOp's operands are ordered from most significant to least
+    // significant.
+    auto inputs = adaptor.getInputs();
+    for (auto [i, input] : llvm::enumerate(inputs)) {
+      Value index = arith::ConstantIndexOp::create(rewriter, op.getLoc(),
+                                                   inputs.size() - i - 1);
+      Value element =
+          RefArrayElementOp::create(rewriter, op.getLoc(), alloc, index);
+      RefStoreOp::create(rewriter, op.getLoc(), input, element);
+    }
+    rewriter.replaceOp(op, alloc);
     return success();
   }
 };
@@ -308,70 +330,56 @@ struct ConvertMux : public OpConversionPattern<comb::MuxOp> {
   }
 };
 
-// Identifies a return of an ArrayRef that is defined by an ArrayRefAllocOp,
-// and replaces the alloc with the sret buffer. Also removes the copy.
+// Identifies a return of an sret buffer that was filled by copying a freshly
+// allocated buffer into it. Replaces the allocated buffer with the sret buffer
+// and removes the copy.
 struct OptimizeReturnOfAlloc : public OpRewritePattern<func::ReturnOp> {
   using OpRewritePattern::OpRewritePattern;
 
   LogicalResult matchAndRewrite(func::ReturnOp op,
                                 PatternRewriter &rewriter) const override {
-    auto funcOp = op->getParentOfType<func::FuncOp>();
     bool changed = false;
 
-    // Iterate over all pairs of (result, sret-buffer). The sret buffers are
-    // always the initial function arguments, and every !arc.arrayref<T>
-    // result has one sret buffer associated with it.
-    auto args = funcOp.getArguments();
-    auto results =
-        llvm::make_filter_range(op->getOpOperands(), [](OpOperand &operand) {
-          return isa<ArrayRefType>(operand.get().getType());
-        });
+    // The copies into the sret buffers immediately precede the return.
+    for (Operation *prev = op->getPrevNode(); prev;) {
+      auto copy = dyn_cast<RefCopyOp>(prev);
+      if (!copy)
+        break;
+      prev = prev->getPrevNode();
 
-    for (auto [arg, result] : llvm::zip(args, results)) {
-      Value resultValue = result.get();
-      auto copy = resultValue.getDefiningOp<ArrayRefCopyOp>();
-      if (!copy || copy.getInput() != arg)
+      // The destination must be an sret buffer only used by the copy and the
+      // return, and the source must be an allocated buffer.
+      auto arg = dyn_cast<BlockArgument>(copy.getDest());
+      if (!arg || arg.getOwner() != op->getBlock() ||
+          !llvm::all_of(arg.getUsers(), [&](Operation *user) {
+            return user == copy || user == op;
+          }))
         continue;
-      ArrayRefAllocOp alloc = getUltimatelyDefiningAlloc(copy.getSource());
-      if (!alloc || alloc.getInit())
+      auto alloc = getDefiningAlloc(copy.getSource());
+      if (!alloc || alloc->getBlock() != op->getBlock())
         continue;
-      // Note that `result` is a structured binding, which cannot be implicitly
-      // captured until C++20.
-      rewriter.modifyOpInPlace(
-          op, [&, &result = result] { result.set(copy.getSource()); });
+
       rewriter.replaceAllUsesWith(alloc, arg);
-      rewriter.eraseOp(alloc);
       rewriter.eraseOp(copy);
+      rewriter.eraseOp(alloc);
       changed = true;
     }
     return success(changed);
   }
 
-  ArrayRefAllocOp getUltimatelyDefiningAlloc(Value value) const {
-    if (!isa<ArrayRefType>(value.getType()))
-      return nullptr;
-    while (value) {
-      Operation *op = value.getDefiningOp();
-      if (!op)
-        return nullptr;
-
-      if (auto alloc = dyn_cast<ArrayRefAllocOp>(op))
-        return alloc;
-
-      value =
-          TypeSwitch<Operation *, Value>(op)
-              .Case<ArrayRefCopyOp>([&](auto copy) { return copy.getInput(); })
-              .Case<ArrayRefInjectOp>(
-                  [&](auto inject) { return inject.getInput(); })
-              .Case<ArrayRefFromArrayOp>(
-                  [&](auto fromArray) { return fromArray.getInput(); })
-              .Case<func::CallOp>([&](auto call) {
-                OpResult result = cast<OpResult>(value);
-                return call.getOperand(result.getResultNumber());
-              })
-              .Default([&](Operation *) { return nullptr; });
+  /// Return the allocation that provides the buffer referenced by `ref`. Looks
+  /// through calls, which return the sret buffers passed to them.
+  static RefAllocOp getDefiningAlloc(Value ref) {
+    if (auto call = ref.getDefiningOp<func::CallOp>()) {
+      // The sret buffers are passed as the leading operands, one for each
+      // returned reference.
+      unsigned resultNumber = cast<OpResult>(ref).getResultNumber();
+      unsigned sretIndex = llvm::count_if(
+          call.getResults().take_front(resultNumber),
+          [](Value result) { return isa<RefType>(result.getType()); });
+      ref = call.getOperand(sretIndex);
     }
-    return nullptr;
+    return ref.getDefiningOp<RefAllocOp>();
   }
 };
 
@@ -381,27 +389,39 @@ struct ConvertStateRead : public OpConversionPattern<StateReadOp> {
   LogicalResult
   matchAndRewrite(StateReadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto result = convertOpResultTypes(op, adaptor.getOperands(),
-                                       *this->getTypeConverter(), rewriter);
-    if (failed(result))
-      return failure();
-
-    // For correctness we need to copy the read state into a local array.
-    Value resultValue = result.value()->getResult(0);
-    rewriter.replaceOp(op, cloneArrayRef(resultValue, rewriter, op.getLoc()));
+    // Copy the state into a local buffer, such that later writes to the state
+    // are not observed through the read value.
+    Value view =
+        RefFromStateOp::create(rewriter, op.getLoc(), adaptor.getState());
+    rewriter.replaceOp(op, cloneRef(view, rewriter, op.getLoc()));
     return success();
   }
 };
 
-template <typename Op>
-struct ConvertTrivially : public OpConversionPattern<Op> {
-  using OpConversionPattern<Op>::OpConversionPattern;
+struct ConvertStateWrite : public OpConversionPattern<StateWriteOp> {
+  using OpConversionPattern<StateWriteOp>::OpConversionPattern;
 
   LogicalResult
-  matchAndRewrite(Op op, typename Op::Adaptor adaptor,
+  matchAndRewrite(StateWriteOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    if (!isa<RefType>(adaptor.getValue().getType()))
+      return failure();
+    Value view =
+        RefFromStateOp::create(rewriter, op.getLoc(), adaptor.getState());
+    rewriter.replaceOpWithNewOp<RefCopyOp>(op, view, adaptor.getValue());
+    return success();
+  }
+};
+
+struct ConvertUnrealizedConversionCast
+    : public OpConversionPattern<UnrealizedConversionCastOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(UnrealizedConversionCastOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     auto result = convertOpResultTypes(op, adaptor.getOperands(),
-                                       *this->getTypeConverter(), rewriter);
+                                       *getTypeConverter(), rewriter);
     if (failed(result))
       return failure();
     rewriter.replaceOp(op, *result);
@@ -409,14 +429,61 @@ struct ConvertTrivially : public OpConversionPattern<Op> {
   }
 };
 
-using ConvertAllocState = ConvertTrivially<arc::AllocStateOp>;
-using ConvertStateWrite = ConvertTrivially<arc::StateWriteOp>;
-using ConvertRootInput = ConvertTrivially<arc::RootInputOp>;
-using ConvertRootOutput = ConvertTrivially<arc::RootOutputOp>;
-using ConvertUnrealizedConversionCast =
-    ConvertTrivially<UnrealizedConversionCastOp>;
-
 } // namespace
+
+/// Replace the unrealized conversion casts between arrays and array references
+/// left behind by the conversion with loads and stores.
+///
+/// A reference produced by the conversion may be followed by writes that fill
+/// in its contents, such that the array value can only be loaded from it right
+/// before its users. This is valid since a buffer holding a converted array
+/// value is never written again once the converted op has been lowered.
+static void resolveMaterializations(Operation *root) {
+  SmallVector<UnrealizedConversionCastOp> toArray, toRef;
+  root->walk([&](UnrealizedConversionCastOp op) {
+    if (op->getNumOperands() != 1 || op->getNumResults() != 1)
+      return;
+    Type inputType = op.getOperand(0).getType();
+    Type resultType = op.getResult(0).getType();
+    if (isa<RefType>(inputType) && isa<ArrayType>(resultType))
+      toArray.push_back(op);
+    else if (isa<ArrayType>(inputType) && isa<RefType>(resultType))
+      toRef.push_back(op);
+  });
+
+  OpBuilder builder(root->getContext());
+  DenseSet<Operation *> erased;
+  for (auto cast : toArray) {
+    Value ref = cast.getOperand(0);
+    for (OpOperand &use : llvm::make_early_inc_range(cast->getUses())) {
+      // Turning the array back into a reference yields the original reference.
+      auto user = dyn_cast<UnrealizedConversionCastOp>(use.getOwner());
+      if (user && user->getNumResults() == 1 &&
+          user.getResult(0).getType() == ref.getType()) {
+        user.getResult(0).replaceAllUsesWith(ref);
+        erased.insert(user);
+        user.erase();
+        continue;
+      }
+      builder.setInsertionPoint(use.getOwner());
+      use.set(RefLoadOp::create(builder, cast.getLoc(), ref));
+    }
+    cast.erase();
+  }
+
+  for (auto cast : toRef) {
+    if (erased.contains(cast))
+      continue;
+    if (!cast->use_empty()) {
+      builder.setInsertionPoint(cast);
+      Value alloc = RefAllocOp::create(builder, cast.getLoc(),
+                                       cast.getResult(0).getType());
+      RefStoreOp::create(builder, cast.getLoc(), cast.getOperand(0), alloc);
+      cast.getResult(0).replaceAllUsesWith(alloc);
+    }
+    cast.erase();
+  }
+}
 
 void LowerArraysPass::runOnOperation() {
   TypeConverter converter;
@@ -429,13 +496,10 @@ void LowerArraysPass::runOnOperation() {
     // Don't convert nested array types.
     if (newElem != type.getElementType())
       return type;
-    return ArrayRefType::get(newElem, type.getNumElements());
-  });
-  converter.addConversion([&converter](StateType type) {
-    return StateType::get(converter.convertType(type.getType()));
+    return RefType::get(type, RefKind::Local);
   });
 
-  target.addLegalOp<ArrayRefFromArrayOp, ArrayRefToArrayOp>();
+  target.addLegalOp<RefLoadOp, RefStoreOp>();
   // Arrays within structs or unions always use !hw.array.
   target.addLegalOp<StructCreateOp, StructInjectOp, StructExtractOp,
                     StructExplodeOp, UnionCreateOp, UnionExtractOp>();
@@ -455,40 +519,37 @@ void LowerArraysPass::runOnOperation() {
       [&](Operation *op) {
         return converter.isLegal(op->getResult(0).getType());
       });
-
-  // Produces an ArrayRefType from an ArrayType.
-  converter.addTargetMaterialization([&](OpBuilder &b, ArrayRefType type,
-                                         ValueRange values, Location loc,
-                                         Type fromType) -> Value {
-    assert(isa<ArrayType>(fromType));
-    Value alloc = ArrayRefAllocOp::create(b, loc, type, {});
-    return ArrayRefFromArrayOp::create(b, loc, type, alloc, values.front());
+  // States keep their array type. Reads and writes of array states go through
+  // references.
+  target.addDynamicallyLegalOp<StateReadOp>(
+      [&](StateReadOp op) { return converter.isLegal(op.getType()); });
+  target.addDynamicallyLegalOp<StateWriteOp>([&](StateWriteOp op) {
+    return converter.isLegal(op.getValue().getType());
   });
 
-  // Produces an ArrayType from an ArrayRefType.
-  converter.addSourceMaterialization([&](OpBuilder &b, ArrayType type,
-                                         ValueRange values,
-                                         Location loc) -> Value {
-    assert(isa<ArrayRefType>(values.front().getType()));
-    return ArrayRefToArrayOp::create(b, loc, type, values.front());
-  });
-
-  patterns.add<ConvertFunc, ConvertReturn, ConvertCall,
-               ConvertAggregateConstant, ConvertArrayGet, ConvertArrayInject,
-               ConvertArraySlice, ConvertArrayConcat, ConvertArrayCreate,
-               ConvertStorageGet, ConvertMux, ConvertAllocState,
-               ConvertStateRead, ConvertStateWrite, ConvertRootInput,
-               ConvertRootOutput, ConvertUnrealizedConversionCast>(
+  SymbolTable symbolTable(getOperation());
+  DenseMap<ConvertAggregateConstant::GlobalKey, RefGlobalOp> globals;
+  patterns.add<ConvertFunc, ConvertReturn, ConvertCall, ConvertArrayGet,
+               ConvertArrayInject, ConvertArraySlice, ConvertArrayConcat,
+               ConvertArrayCreate, ConvertMux, ConvertStateRead,
+               ConvertStateWrite, ConvertUnrealizedConversionCast>(
       converter, &getContext());
+  patterns.add<ConvertAggregateConstant>(converter, &getContext(), symbolTable,
+                                         globals);
 
+  // Materializations between arrays and references are inserted as unrealized
+  // conversion casts and resolved after the conversion. See
+  // `resolveMaterializations`.
   ConversionConfig config;
   config.allowPatternRollback = false;
+  config.buildMaterializations = false;
   if (failed(applyPartialConversion(getOperation(), target, std::move(patterns),
                                     config))) {
     return signalPassFailure();
   }
+  resolveMaterializations(getOperation());
 
-  // Apply some cleanup patterns to optimize away ArrayRefAllocOps.
+  // Apply some cleanup patterns to optimize away RefAllocOps.
   RewritePatternSet cleanupPatterns(&getContext());
   cleanupPatterns.add<OptimizeReturnOfAlloc>(&getContext());
   if (failed(
