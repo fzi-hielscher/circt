@@ -54,7 +54,7 @@ void AllocateStatePass::runOnOperation() {
   // All allocations must be located in the model's body block. They are
   // scoped to the model and placed into the model's storage.
   Block *block = &modelOp.getBodyBlock();
-  Value storage = block->getArgument(0);
+  Value arcContext = block->getArgument(0);
   SmallVector<Operation *> ops;
   auto result = modelOp.walk([&](Operation *op) {
     if (!isa<AllocStateOp, RootInputOp, RootOutputOp, AllocMemoryOp>(op))
@@ -110,7 +110,8 @@ void AllocateStatePass::runOnOperation() {
   for (auto [result, offset] : gettersToCreate) {
     for (auto &use : llvm::make_early_inc_range(result.getUses())) {
       ImplicitLocOpBuilder builder(result.getLoc(), use.getOwner());
-      use.set(StorageGetOp::create(builder, result.getType(), storage, offset));
+      use.set(ContextStateOffsetOp::create(builder, result.getType(),
+                                           arcContext, offset));
     }
   }
 

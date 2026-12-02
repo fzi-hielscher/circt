@@ -96,10 +96,8 @@ void InferContextPass::updateRegion(Region *region,
   // Obtain the inferred context value.
   Value inferredContextVal = {};
   if (auto modelOp = llvm::dyn_cast<ModelOp>(region->getParentOp())) {
-    // Arc model op body: Context derived from the storage argument.
-    auto storageArg = region->getArgument(0);
-    inferredContextVal =
-        AsContextOp::create(rewriter, modelOp->getLoc(), storageArg);
+    // Arc model op body: The context is the body's argument.
+    inferredContextVal = region->getArgument(0);
     LLVM_DEBUG(auto fnName = modelOp.getSymName();
                llvm::dbgs()
                << "Updating body of model \"" << fnName << "\"\n";);

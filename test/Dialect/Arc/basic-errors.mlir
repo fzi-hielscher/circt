@@ -55,12 +55,12 @@ arc.model @MissingArg io !hw.modty<> {
 
 // expected-error @below {{op must have exactly one argument}}
 arc.model @TooManyArgs io !hw.modty<> {
-^bb0(%arg0: !arc.storage, %arg1: !arc.storage):
+^bb0(%arg0: !arc.context, %arg1: !arc.context):
 }
 
 // -----
 
-// expected-error @below {{op argument must be of storage type}}
+// expected-error @below {{op argument must be of context type}}
 arc.model @WrongArgType io !hw.modty<> {
 ^bb0(%arg0: i32):
 }
@@ -438,21 +438,21 @@ func.func @InvalidStateType(%arg0: !arc.state<index>)
 
 // expected-error @below {{initializer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> initializer @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // -----
 
 // expected-error @below {{finalizer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // -----
 
 // expected-error @below {{initializer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 hw.module @Bar() {
 }
@@ -461,7 +461,7 @@ hw.module @Bar() {
 
 // expected-error @below {{finalizer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 hw.module @Bar() {
 }
@@ -470,7 +470,7 @@ hw.module @Bar() {
 
 // expected-error @below {{initializer 'Bar' arguments must match arguments of model}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{initializer declared here:}}
@@ -483,7 +483,7 @@ func.func @Bar(!arc.state<i1>) {
 
 // expected-error @below {{finalizer 'Bar' arguments must match arguments of model}}
 arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{finalizer declared here:}}

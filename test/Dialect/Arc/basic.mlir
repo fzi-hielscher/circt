@@ -55,16 +55,7 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 }
 
 // CHECK-LABEL: func.func @StorageAccess
-func.func @StorageAccess(%arg0: !arc.storage) {
-  // CHECK-NEXT: arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
-  // CHECK-NEXT: arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  %0 = arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
-  %1 = arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  return
-}
-
-// CHECK-LABEL: func.func @ContextStateOffset
-func.func @ContextStateOffset(%arg0: !arc.context) {
+func.func @StorageAccess(%arg0: !arc.context) {
   // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.state<i9>
   // CHECK-NEXT: arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
   %0 = arc.context.state_offset %arg0[42] : !arc.state<i9>
@@ -473,9 +464,3 @@ func.func @ArrayRefAllocStruct() -> !arc.arrayref<2x!hw.struct<foo: i1>> {
   return %0 : !arc.arrayref<2x!hw.struct<foo: i1>>
 }
 
-// CHECK-LABEL: func.func @StorageAsContext
-func.func @StorageAsContext(%storage: !arc.storage) -> (!arc.context) {
-  // CHECK: arc.as_context %{{.+}} : !arc.storage
-  %ctxt  = arc.as_context %storage : !arc.storage
-  return %ctxt : !arc.context
-}

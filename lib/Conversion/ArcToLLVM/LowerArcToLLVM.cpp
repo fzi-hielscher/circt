@@ -95,24 +95,21 @@ struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   }
 };
 
+/// Allocation ops have been placed by the state allocation pass and their
+/// results replaced with explicit accessors. They only remain to provide
+/// metadata about the allocated states and can be dropped.
 template <class ConcreteOp>
 struct AllocStateLikeOpLowering : public OpConversionPattern<ConcreteOp> {
   using OpConversionPattern<ConcreteOp>::OpConversionPattern;
-  using OpConversionPattern<ConcreteOp>::typeConverter;
   using OpAdaptor = typename ConcreteOp::Adaptor;
 
   LogicalResult
   matchAndRewrite(ConcreteOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    // Get a pointer to the correct offset in the storage.
-    auto offsetAttr = op->template getAttrOfType<IntegerAttr>("offset");
-    if (!offsetAttr)
-      return failure();
-    Value ptr = LLVM::GEPOp::create(
-        rewriter, op->getLoc(), adaptor.getStorage().getType(),
-        rewriter.getI8Type(), adaptor.getStorage(),
-        LLVM::GEPArg(offsetAttr.getValue().getZExtValue()));
-    rewriter.replaceOp(op, ptr);
+    if (!op->hasAttr("offset") || !op->use_empty())
+      return rewriter.notifyMatchFailure(
+          op, "state must be allocated before lowering");
+    rewriter.eraseOp(op);
     return success();
   }
 };
@@ -246,39 +243,6 @@ struct TimeToIntOpLowering : public OpConversionPattern<llhd::TimeToIntOp> {
 //===----------------------------------------------------------------------===//
 // Memory and Storage Lowering
 //===----------------------------------------------------------------------===//
-
-struct AllocMemoryOpLowering : public OpConversionPattern<arc::AllocMemoryOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::AllocMemoryOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto offsetAttr = op->getAttrOfType<IntegerAttr>("offset");
-    if (!offsetAttr)
-      return failure();
-    Value ptr = LLVM::GEPOp::create(
-        rewriter, op.getLoc(), adaptor.getStorage().getType(),
-        rewriter.getI8Type(), adaptor.getStorage(),
-        LLVM::GEPArg(offsetAttr.getValue().getZExtValue()));
-
-    rewriter.replaceOp(op, ptr);
-    return success();
-  }
-};
-
-struct StorageGetOpLowering : public OpConversionPattern<arc::StorageGetOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::StorageGetOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    Value offset = LLVM::ConstantOp::create(
-        rewriter, op.getLoc(), rewriter.getI32Type(), op.getOffsetAttr());
-    Value ptr = LLVM::GEPOp::create(
-        rewriter, op.getLoc(), adaptor.getStorage().getType(),
-        rewriter.getI8Type(), adaptor.getStorage(), offset);
-    rewriter.replaceOp(op, ptr);
-    return success();
-  }
-};
 
 struct ContextStateOffsetOpLowering
     : public OpConversionPattern<arc::ContextStateOffsetOp> {
@@ -1828,9 +1792,6 @@ void LowerArcToLLVMPass::runOnOperation() {
   converter.addConversion([&](seq::ClockType type) {
     return IntegerType::get(type.getContext(), 1);
   });
-  converter.addConversion([&](StorageType type) {
-    return LLVM::LLVMPointerType::get(type.getContext());
-  });
   converter.addConversion([&](ContextType type) {
     return LLVM::LLVMPointerType::get(type.getContext());
   });
@@ -1897,7 +1858,7 @@ void LowerArcToLLVMPass::runOnOperation() {
   // Arc patterns.
   // clang-format off
   patterns.add<
-    AllocMemoryOpLowering,
+    AllocStateLikeOpLowering<arc::AllocMemoryOp>,
     AllocStateLikeOpLowering<arc::AllocStateOp>,
     AllocStateLikeOpLowering<arc::RootInputOp>,
     AllocStateLikeOpLowering<arc::RootOutputOp>,
@@ -1919,7 +1880,6 @@ void LowerArcToLLVMPass::runOnOperation() {
     SimSetTimeOpLowering,
     StateReadOpLowering,
     StateWriteOpLowering,
-    StorageGetOpLowering,
     ContextStateOffsetOpLowering,
     TerminateOpLowering,
     TimeToIntOpLowering,

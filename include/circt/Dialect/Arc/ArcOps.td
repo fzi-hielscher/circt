@@ -463,19 +463,22 @@ def FinalOp : ArcOp<"final", [
 
 def AllocStateOp : ArcOp<"alloc_state", [MemoryEffects<[MemAlloc]>]> {
   let summary = "Allocate internal state";
-  let arguments = (ins StorageType:$storage, UnitAttr:$tap);
+  let description = [{
+    Allocate a state in the enclosing model's storage. The state is placed by
+    the `arc-allocate-state` pass.
+  }];
+  let arguments = (ins UnitAttr:$tap);
   let results = (outs StateType:$state);
   let assemblyFormat = [{
-    $storage (`tap` $tap^)? attr-dict `:` functional-type($storage, $state)
+    (`tap` $tap^)? attr-dict `:` qualified(type($state))
   }];
 }
 
 def AllocMemoryOp : ArcOp<"alloc_memory", [MemoryEffects<[MemAlloc]>]> {
   let summary = "Allocate a memory";
-  let arguments = (ins StorageType:$storage);
   let results = (outs MemoryType:$memory);
   let assemblyFormat = [{
-    $storage attr-dict `:` functional-type($storage, $memory)
+    attr-dict `:` qualified(type($memory))
   }];
 }
 
@@ -483,10 +486,10 @@ def RootInputOp : ArcOp<"root_input", [
   DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>
 ]> {
   let summary = "A root input";
-  let arguments = (ins StrAttr:$name, StorageType:$storage);
+  let arguments = (ins StrAttr:$name);
   let results = (outs StateType:$state);
   let assemblyFormat = [{
-    $name `,` $storage attr-dict `:` functional-type($storage, $state)
+    $name attr-dict `:` qualified(type($state))
   }];
 }
 
@@ -494,10 +497,10 @@ def RootOutputOp : ArcOp<"root_output", [
   DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>
 ]> {
   let summary = "A root output";
-  let arguments = (ins StrAttr:$name, StorageType:$storage);
+  let arguments = (ins StrAttr:$name);
   let results = (outs StateType:$state);
   let assemblyFormat = [{
-    $name `,` $storage attr-dict `:` functional-type($storage, $state)
+    $name attr-dict `:` qualified(type($state))
   }];
 }
 
@@ -506,16 +509,6 @@ def RootOutputOp : ArcOp<"root_output", [
 //===----------------------------------------------------------------------===//
 
 def AllocatableType : AnyTypeOf<[StateType, MemoryType, ArrayRefType]>;
-
-def StorageGetOp : ArcOp<"storage.get", [Pure]> {
-  let summary = "Access an allocated state or memory";
-  let arguments = (ins StorageType:$storage, I32Attr:$offset);
-  let results = (outs AllocatableType:$result);
-  let assemblyFormat = [{
-    $storage `[` $offset `]` attr-dict
-    `:` qualified(type($storage)) `->` type($result)
-  }];
-}
 
 def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
   let summary = "Access an allocated state or memory";
@@ -643,12 +636,12 @@ def SetNextWakeupOp : ArcOp<"set_next_wakeup", [
 //===----------------------------------------------------------------------===//
 
 def AsContextOp : ArcOp<"as_context", [Pure]> {
-  let summary = "Derive context from a root storage or instance handle";
+  let summary = "Derive context from an instance handle";
   let description = [{
-    Retrieve a runtime handle to the context of a model's instance from either
-    the instance's root storage or a specialized simulation instance handle.
+    Retrieve a runtime handle to the context of a model's instance from a
+    simulation instance handle.
   }];
-  let arguments = (ins AnyTypeOf<[StorageType, SimModelInstance]>:$input);
+  let arguments = (ins SimModelInstance:$input);
   let results = (outs ContextType:$arcContext);
   let assemblyFormat = [{ $input attr-dict `:` qualified(type($input)) }];
 }
