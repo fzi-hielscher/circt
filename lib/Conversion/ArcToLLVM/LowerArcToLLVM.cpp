@@ -280,6 +280,19 @@ struct StorageGetOpLowering : public OpConversionPattern<arc::StorageGetOp> {
   }
 };
 
+struct ContextStateOffsetOpLowering
+    : public OpConversionPattern<arc::ContextStateOffsetOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult
+  matchAndRewrite(arc::ContextStateOffsetOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const final {
+    rewriter.replaceOpWithNewOp<LLVM::GEPOp>(
+        op, adaptor.getArcContext().getType(), rewriter.getI8Type(),
+        adaptor.getArcContext(), LLVM::GEPArg(op.getOffset()));
+    return success();
+  }
+};
+
 struct MemoryAccess {
   Value ptr;
   Value withinBounds;
@@ -1907,6 +1920,7 @@ void LowerArcToLLVMPass::runOnOperation() {
     StateReadOpLowering,
     StateWriteOpLowering,
     StorageGetOpLowering,
+    ContextStateOffsetOpLowering,
     TerminateOpLowering,
     TimeToIntOpLowering,
     ZeroCountOpLowering,

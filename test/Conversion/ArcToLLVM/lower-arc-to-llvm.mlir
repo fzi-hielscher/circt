@@ -46,6 +46,22 @@ func.func @StorageTypes(%arg0: !arc.storage) -> (!arc.state<i1>, !arc.memory<4 x
 }
 // CHECK-NEXT: }
 
+// CHECK-LABEL: llvm.func @ContextStateOffset(
+// CHECK-SAME:    %arg0: !llvm.ptr
+// CHECK-SAME:  ) -> !llvm.struct<(
+// CHECK-SAME:    ptr
+// CHECK-SAME:    ptr
+// CHECK-SAME:  )> {
+func.func @ContextStateOffset(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
+  %0 = arc.context.state_offset %arg0[42] : !arc.state<i1>
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[42]
+  %1 = arc.context.state_offset %arg0[43] : !arc.memory<4 x i1, i2>
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[43]
+  return %0, %1 : !arc.state<i1>, !arc.memory<4 x i1, i2>
+  // CHECK: llvm.return
+}
+// CHECK-NEXT: }
+
 // CHECK-LABEL: llvm.func @StateAllocation(
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateAllocation(%arg0: !arc.storage) {
