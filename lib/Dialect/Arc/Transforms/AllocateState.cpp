@@ -6,7 +6,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "mlir/IR/ImplicitLocOpBuilder.h"
@@ -70,8 +69,9 @@ void AllocateStatePass::runOnOperation() {
     return signalPassFailure();
 
   // Helper function to allocate storage aligned to its own size, or 16 bytes
-  // at most. The model header occupies the beginning of the storage.
-  unsigned currentByte = kStateOffset;
+  // at most. Offsets are relative to the beginning of the model state, which
+  // follows the instance's context.
+  unsigned currentByte = 0;
   auto allocBytes = [&](unsigned numBytes) {
     currentByte = llvm::alignToPowerOf2(
         currentByte, llvm::bit_ceil(std::min(numBytes, 16U)));

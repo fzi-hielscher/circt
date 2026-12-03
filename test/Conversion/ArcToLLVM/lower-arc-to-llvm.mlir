@@ -35,10 +35,11 @@ func.func @Types(
 // CHECK-SAME:    ptr
 // CHECK-SAME:  )> {
 func.func @StorageTypes(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
+  // State offsets are relative to the model state, which follows the context.
   %0 = arc.context.state_offset %arg0[42] : !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[42]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[66]
   %1 = arc.context.state_offset %arg0[43] : !arc.memory<4 x i1, i2>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[43]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[67]
   return %0, %1 : !arc.state<i1>, !arc.memory<4 x i1, i2>
   // CHECK: llvm.return
 }
@@ -61,7 +62,7 @@ func.func @StateAllocation(%arg0: !arc.context) {
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateUpdates(%arg0: !arc.context) {
   %0 = arc.context.state_offset %arg0[0] : !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[24]
   %1 = arc.state_read %0 : <i1>
   // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] : !llvm.ptr -> i1
   arc.state_write %0 = %1 : <i1>
@@ -75,7 +76,7 @@ func.func @StateUpdates(%arg0: !arc.context) {
 // CHECK-SAME:    %arg0: !llvm.ptr, %arg1: i1) {
 func.func @MemoryUpdates(%arg0: !arc.context, %enable: i1) {
   %0 = arc.context.state_offset %arg0[0] : !arc.memory<4 x i42, i19>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[24]
 
   %clk = hw.constant true
   %c3_i19 = hw.constant 3 : i19
@@ -270,7 +271,7 @@ func.func @issue9171(%arg0: !arc.state<!hw.array<4xi1>>, %idx: i2) -> (i1) {
 // CHECK-SAME:  internal constant @[[NAMESYM:.+]]("fooModelName\00")
 // CHECK:  llvm.mlir.global external @arcRuntimeModel_fooModelSym() {addr_space = 0 : i32} : !llvm.struct<(i64, i64, ptr, ptr)> {
 // CHECK:    %0 = llvm.mlir.constant({{.+}} : i64) : i64
-// CHECK:    %1 = llvm.mlir.constant(1234567 : i64) : i64
+// CHECK:    %1 = llvm.mlir.constant(1234591 : i64) : i64
 // CHECK:    %2 = llvm.mlir.addressof @[[NAMESYM]] : !llvm.ptr
 // CHECK:    %3 = llvm.mlir.zero : !llvm.ptr
 // CHECK:    %4 = llvm.mlir.poison : !llvm.struct<(i64, i64, ptr, ptr)>

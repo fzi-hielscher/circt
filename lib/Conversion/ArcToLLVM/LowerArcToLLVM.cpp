@@ -258,9 +258,9 @@ struct ContextStateOffsetOpLowering
   LogicalResult
   matchAndRewrite(arc::ContextStateOffsetOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    rewriter.replaceOp(op, createContextGEP(rewriter, op.getLoc(),
-                                            adaptor.getArcContext(),
-                                            op.getOffset()));
+    rewriter.replaceOp(
+        op, createContextGEP(rewriter, op.getLoc(), adaptor.getArcContext(),
+                             arc::kStateOffset + op.getOffset()));
     return success();
   }
 };
@@ -429,7 +429,8 @@ struct ModelAwarePattern : public OpConversionPattern<OpTy> {
 protected:
   Value createPtrToPortState(ConversionPatternRewriter &rewriter, Location loc,
                              Value state, const StateInfo &port) const {
-    return createContextGEP(rewriter, loc, state, port.offset);
+    return createContextGEP(rewriter, loc, state,
+                            arc::kStateOffset + port.offset);
   }
 
   llvm::DenseMap<StringRef, ModelInfoMap> &modelInfo;
@@ -512,8 +513,10 @@ struct SimInstantiateOpLowering
       if (failed(mallocFunc))
         return mallocFunc;
 
-      Value numStateBytes = LLVM::ConstantOp::create(
-          rewriter, loc, convertedIndex, model.numStateBytes);
+      // Allocate the context followed by the model state.
+      Value numStateBytes =
+          LLVM::ConstantOp::create(rewriter, loc, convertedIndex,
+                                   arc::kStateOffset + model.numStateBytes);
       allocated = LLVM::CallOp::create(rewriter, loc, mallocFunc.value(),
                                        ValueRange{numStateBytes})
                       .getResult();
@@ -1228,7 +1231,8 @@ struct RuntimeModelOpLowering
         namesArray.push_back('\0');
       }
       ArcTraceTap tapStruct;
-      tapStruct.stateOffset = tap.getStateOffset();
+      // The runtime addresses taps relative to the context header.
+      tapStruct.stateOffset = arc::kStateOffset + tap.getStateOffset();
       tapStruct.nameOffset = namesArray.size() - 1;
       tapStruct.typeBits = tap.getSigType().getValue().getIntOrFloatBitWidth();
       tapStruct.reserved = 0;
@@ -1355,8 +1359,10 @@ struct RuntimeModelOpLowering
     rewriter.setInsertionPointToStart(initBlock);
     auto apiVersionCst = LLVM::ConstantOp::create(
         rewriter, op.getLoc(), rewriter.getI64IntegerAttr(runtimeApiVersion));
-    auto numStateBytesCst = LLVM::ConstantOp::create(rewriter, op.getLoc(),
-                                                     op.getNumStateBytesAttr());
+    // The runtime's model state includes the context header.
+    auto numStateBytesCst = LLVM::ConstantOp::create(
+        rewriter, op.getLoc(),
+        rewriter.getI64IntegerAttr(arc::kStateOffset + op.getNumStateBytes()));
     auto nameAddr =
         LLVM::AddressOfOp::create(rewriter, op.getLoc(), nameGlobal);
     Value traceInfoPtr;

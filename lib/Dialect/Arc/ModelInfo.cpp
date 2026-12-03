@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Dialect/Arc/ModelInfo.h"
+#include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "llvm/Support/JSON.h"
 
@@ -118,6 +119,7 @@ void circt::arc::serializeModelInfoToJson(llvm::raw_ostream &outputStream,
       json.object([&] {
         json.attribute("name", model.name);
         json.attribute("numStateBytes", model.numStateBytes);
+        json.attribute("stateOffset", kStateOffset);
         json.attribute("initialFnSym", !model.initialFnSym
                                            ? ""
                                            : model.initialFnSym.getValue());

@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "circt/Dialect/Arc/ModelInfo.h"
@@ -572,7 +573,8 @@ LogicalResult RuntimeModelContext::insertTraceInstrumentation() {
               scfBuilder, loc, ptrTy, scfBuilder.getI8Type(),
               statePtrCast.getResult(0),
               {LLVM::GEPArg(-1 *
-                            static_cast<int32_t>(tapAttr.getStateOffset()))});
+                            static_cast<int32_t>(arc::kStateOffset +
+                                                 tapAttr.getStateOffset()))});
           auto tapIdxCst = LLVM::ConstantOp::create(
               scfBuilder, loc, scfBuilder.getI64IntegerAttr(tapId));
           Value storeVal = writeOp.getValue();

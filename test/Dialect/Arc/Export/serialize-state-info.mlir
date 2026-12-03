@@ -2,6 +2,7 @@
 
 // CHECK-LABEL: "name": "Foo"
 // CHECK-DAG: "numStateBytes": 5724
+// CHECK-DAG: "stateOffset": 24
 arc.model @Foo io !hw.modty<input a : i19, output b : i42> storageBytes 5724 {
 ^bb0(%arg0: !arc.context):
   // CHECK:      "name": "a"

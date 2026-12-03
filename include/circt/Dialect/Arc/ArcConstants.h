@@ -16,6 +16,9 @@ namespace arc {
 inline constexpr unsigned kTimeOffset = 0;
 inline constexpr unsigned kTerminateFlagOffset = 8;
 inline constexpr unsigned kNextWakeupOffset = 16;
+
+/// Byte offset of the model state relative to the context pointer. State
+/// offsets assigned by the state allocation are relative to this offset.
 inline constexpr unsigned kStateOffset = 24;
 
 } // namespace arc

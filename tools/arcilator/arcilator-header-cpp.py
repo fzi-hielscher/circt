@@ -32,6 +32,7 @@ public:
   static const char *name;
   static const unsigned numStates;
   static const unsigned numStateBytes;
+  static const unsigned stateOffset;
   static const std::array<Signal, {{ model.io|length }}> io;
   static const Hierarchy hierarchy;
 };
@@ -39,6 +40,7 @@ public:
 const char *{{ model.name }}Layout::name = "{{ model.name }}";
 const unsigned {{ model.name }}Layout::numStates = {{ model.states|length }};
 const unsigned {{ model.name }}Layout::numStateBytes = {{ model.numStateBytes }};
+const unsigned {{ model.name }}Layout::stateOffset = {{ model.stateOffset }};
 const std::array<Signal, {{ model.io|length }}> {{ model.name }}Layout::io = {
 {% for io in model.io %}
   {{ format_signal(io) }},
@@ -66,6 +68,7 @@ public:
 class {{ model.name }} {
 public:
 
+  // The instance's context, which is followed by the model state.
 #ifndef ARC_USE_COMPILED_RUNTIME_LIB
   std::vector<uint8_t> context;
 #else
@@ -79,7 +82,7 @@ public:
   explicit {{ model.name }}(const char* runtimeArgs = nullptr)  :
     runtimeInstance(arcRuntimeAllocateInstance(&arcRuntimeModel_{{ model.name }}, runtimeArgs)),
     context(runtimeInstance->modelState),
-    view(&context[0])
+    view(&context[{{ model.name }}Layout::stateOffset])
   {
 {% if model.initialFnSym %}
     {{ model.initialFnSym }}(&context[0]);
@@ -94,7 +97,8 @@ public:
   }
 #else // ARC_USE_COMPILED_RUNTIME_LIB
   {{ model.name }}() :
-    context({{ model.name }}Layout::numStateBytes, 0), view(&context[0])
+    context({{ model.name }}Layout::stateOffset + {{ model.name }}Layout::numStateBytes, 0),
+    view(&context[{{ model.name }}Layout::stateOffset])
   {
 {% if model.initialFnSym %}
     {{ model.initialFnSym }}(&context[0]);
@@ -110,7 +114,7 @@ public:
   }
 
   ValueChangeDump<{{ model.name }}Layout> vcd(std::basic_ostream<char> &os) {
-    ValueChangeDump<{{ model.name }}Layout> vcd(os, &context[0]);
+    ValueChangeDump<{{ model.name }}Layout> vcd(os, view.state);
     vcd.writeHeader();
     vcd.writeDumpvars();
     return vcd;
@@ -170,13 +174,15 @@ class StateHierarchy:
 class ModelInfo:
   name: str
   numStateBytes: int
+  stateOffset: int
   initialFnSym: str
   states: List[StateInfo]
   io: List[StateInfo]
   hierarchy: List[StateHierarchy]
 
   def decode(d: dict) -> "ModelInfo":
-    return ModelInfo(d["name"], d["numStateBytes"], d.get("initialFnSym", ""),
+    return ModelInfo(d["name"], d["numStateBytes"], d.get("stateOffset", 0),
+                     d.get("initialFnSym", ""),
                      [StateInfo.decode(d) for d in d["states"]], list(), list())
 
 
