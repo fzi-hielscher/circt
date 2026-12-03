@@ -92,13 +92,17 @@ ArcState *arcRuntimeGetStateFromModelState(uint8_t *modelState,
 
 /// Convert a context pointer passed in from the model to the `ArcState` struct.
 static ArcState *getStateFromContext(const uint8_t *context) {
-  return arcRuntimeGetStateFromModelState(const_cast<uint8_t *>(context), 0);
+  if (!context)
+    impl::fatalError("Context pointer is null");
+  auto *statePtr = reinterpret_cast<ArcState *>(const_cast<uint8_t *>(context));
+  if (statePtr->magic != ARC_RUNTIME_MAGIC)
+    impl::fatalError("Incorrect magic number for state");
+  return statePtr;
 }
 
 uint8_t *arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model,
                                     const char *args) {
-  ArcState *statePtr = arcRuntimeAllocateInstance(model, args);
-  return statePtr->modelState;
+  return reinterpret_cast<uint8_t *>(arcRuntimeAllocateInstance(model, args));
 }
 
 void arcRuntimeIR_onEval(uint8_t *context) {

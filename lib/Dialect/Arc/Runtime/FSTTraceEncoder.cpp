@@ -233,8 +233,7 @@ void FSTTraceEncoder::finalize(const ArcState *state) {
   if (fstWriter) {
     // Finalize the trace file with the final simulation time
     assert(workerStep <= getTimeStep());
-    uint64_t finalSimTime =
-        *reinterpret_cast<const uint64_t *>(state->modelState);
+    uint64_t finalSimTime = state->time;
     fstWriterEmitTimeChange(fstWriter, finalSimTime);
     fstWriterClose(fstWriter);
     fstWriter = nullptr;

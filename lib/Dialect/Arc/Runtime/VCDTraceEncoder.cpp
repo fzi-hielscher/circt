@@ -294,8 +294,7 @@ void VCDTraceEncoder::finalize(const ArcState *state) {
   if (outFile.is_open()) {
     // Finalize the trace file with the final simulation time
     assert(workerStep <= getTimeStep());
-    uint64_t finalSimTime =
-        *reinterpret_cast<const uint64_t *>(state->modelState);
+    uint64_t finalSimTime = state->time;
     outFile << '#' << finalSimTime << '\n';
     outFile.close();
   }

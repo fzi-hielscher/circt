@@ -44,7 +44,7 @@
 #endif
 
 static_assert(sizeof(void *) == 8, "Unsupported architecture");
-static_assert(sizeof(struct ArcState) == 32, "Unexpected ArcState size");
+static_assert(sizeof(struct ArcState) == 64, "Unexpected ArcState size");
 static_assert(sizeof(struct ArcRuntimeModelInfo) == 32,
               "Unexpected ArcRuntimeModelInfo size");
 

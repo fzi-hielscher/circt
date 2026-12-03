@@ -81,7 +81,7 @@ public:
 #ifdef ARC_USE_COMPILED_RUNTIME_LIB
   explicit {{ model.name }}(const char* runtimeArgs = nullptr)  :
     runtimeInstance(arcRuntimeAllocateInstance(&arcRuntimeModel_{{ model.name }}, runtimeArgs)),
-    context(runtimeInstance->modelState),
+    context(reinterpret_cast<uint8_t *>(runtimeInstance)),
     view(&context[{{ model.name }}Layout::stateOffset])
   {
 {% if model.initialFnSym %}

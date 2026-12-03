@@ -24,7 +24,7 @@
 #endif
 
 /// Version of the combined public and internal API.
-#define ARC_RUNTIME_API_VERSION UINT64_C(1)
+#define ARC_RUNTIME_API_VERSION UINT64_C(2)
 
 /// Magic number used to assert the presence of an `ArcState` struct.
 #define ARC_RUNTIME_MAGIC UINT32_C(0xAC1BB1CA)
@@ -40,7 +40,9 @@
 #pragma clang diagnostic ignored "-Wc99-extensions"
 #endif
 
-/// Combined runtime and model state for a hardware model instance.
+/// Combined runtime and model state for a hardware model instance. A pointer to
+/// this struct is the context of the instance, which is passed to the model's
+/// functions. The model's state follows the context at a fixed offset.
 struct alignas(16) ArcState {
   /// Runtime implementation specific data. Usually points to a custom struct.
   void *impl;
@@ -54,6 +56,18 @@ struct alignas(16) ArcState {
   uint32_t magic;
   /// Padding for alignment and reserved for future use.
   uint64_t reserved;
+  /// Current simulation time in femtoseconds.
+  uint64_t time;
+  /// Termination request of the model. Zero if no termination has been
+  /// requested, 1 on success, and 2 on failure.
+  uint8_t terminateFlag;
+  /// Padding for alignment.
+  uint8_t reserved1[7];
+  /// Absolute time in femtoseconds of the next requested wakeup, or
+  /// `UINT64_MAX` if no wakeup is pending.
+  uint64_t nextWakeup;
+  /// Padding for alignment and reserved for future use.
+  uint64_t reserved2;
   // The model's state.
   uint8_t modelState[];
 };

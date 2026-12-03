@@ -65,8 +65,9 @@ struct FmtDescriptor;
 ///
 /// This function must allocate an `ArcState` struct with at least
 /// `model->numStateBytes` bytes provided for the `modelState` array.
-/// It must return the pointer to the zero initialized model state which is
-/// required to be 16-byte-aligned.
+/// It must return the pointer to the zero initialized `ArcState` struct, which
+/// serves as the context of the instance and is required to be
+/// 16-byte-aligned.
 ///
 /// `args` is a zero terminated string containing implementation specific
 /// options for the new instance or `null`.

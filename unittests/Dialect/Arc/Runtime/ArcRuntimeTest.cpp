@@ -81,12 +81,12 @@ TEST(ArcRuntimeTest, InstanceLifecycleIR) {
   bogusModel.apiVersion = ARC_RUNTIME_API_VERSION;
   bogusModel.modelName = "bogus";
   bogusModel.numStateBytes = bogusStateBytes;
+  // The IR interface uses the `ArcState` struct as the instance's context.
   uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
   EXPECT_NE(context, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
+  ArcState *state = reinterpret_cast<ArcState *>(context);
   EXPECT_EQ(state->magic, ARC_RUNTIME_MAGIC);
   EXPECT_NE(state->impl, nullptr);
-  EXPECT_EQ(&state->modelState[0], context);
   EXPECT_EQ((intptr_t)(state->modelState) % 16, 0);
   bool notZero = false;
   for (uint64_t i = 0; i < bogusStateBytes; ++i)
@@ -122,12 +122,12 @@ TEST(ArcRuntimeTest, SwapTraceBuffer) {
 
   uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
   ASSERT_NE(context, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
+  ArcState *state = reinterpret_cast<ArcState *>(context);
   EXPECT_NE(state->traceBuffer, nullptr);
 
   memset(state->traceBuffer, 0, traceInfo.traceBufferCapacity * 8);
   state->traceBufferSize = 2;
-  state->traceBuffer = api.fnSwapTraceBuffer(state->modelState);
+  state->traceBuffer = api.fnSwapTraceBuffer(context);
   EXPECT_NE(state->traceBuffer, nullptr);
 
   api.fnDeleteInstance(context);
@@ -157,13 +157,13 @@ TEST(ArcRuntimeTest, TraceBufferOverflow) {
 
   uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
   ASSERT_NE(context, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
+  ArcState *state = reinterpret_cast<ArcState *>(context);
   ASSERT_NE(state->traceBuffer, nullptr);
 
   // Write one byte over limit
   memset(state->traceBuffer, 0, traceInfo.traceBufferCapacity * 8 + 1);
   state->traceBufferSize = 2;
-  EXPECT_DEATH(api.fnSwapTraceBuffer(state->modelState), "");
+  EXPECT_DEATH(api.fnSwapTraceBuffer(context), "");
 }
 
 // Runtime should error on trace buffer size beyond capacity
@@ -190,11 +190,11 @@ TEST(ArcRuntimeTest, TraceBufferExceededCapacity) {
 
   uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
   ASSERT_NE(context, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
+  ArcState *state = reinterpret_cast<ArcState *>(context);
   ASSERT_NE(state->traceBuffer, nullptr);
 
   memset(state->traceBuffer, 0, traceInfo.traceBufferCapacity * 8);
   // Invalid size
   state->traceBufferSize = traceInfo.traceBufferCapacity + 1;
-  EXPECT_DEATH(api.fnSwapTraceBuffer(state->modelState), "");
+  EXPECT_DEATH(api.fnSwapTraceBuffer(context), "");
 }

@@ -67,6 +67,17 @@ using namespace runtime;
 // Lowering Patterns
 //===----------------------------------------------------------------------===//
 
+// The context layout assumed by the lowering must match the runtime's
+// `ArcState` struct.
+static_assert(offsetof(ArcState, time) == arc::kTimeOffset,
+              "Unexpected offset of the time field");
+static_assert(offsetof(ArcState, terminateFlag) == arc::kTerminateFlagOffset,
+              "Unexpected offset of the terminate flag field");
+static_assert(offsetof(ArcState, nextWakeup) == arc::kNextWakeupOffset,
+              "Unexpected offset of the next wakeup field");
+static_assert(offsetof(ArcState, modelState) == arc::kStateOffset,
+              "Unexpected offset of the model state");
+
 /// Create a pointer to the given byte offset relative to a context pointer.
 static Value createContextGEP(OpBuilder &builder, Location loc, Value context,
                               unsigned offset) {
@@ -179,8 +190,8 @@ struct CurrentTimeOpLowering : public OpConversionPattern<arc::CurrentTimeOp> {
   LogicalResult
   matchAndRewrite(arc::CurrentTimeOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    // Time is stored at offset 0 in storage (no offset needed).
-    Value ptr = adaptor.getArcContext();
+    Value ptr = createContextGEP(rewriter, op.getLoc(), adaptor.getArcContext(),
+                                 arc::kTimeOffset);
     rewriter.replaceOpWithNewOp<LLVM::LoadOp>(op, rewriter.getI64Type(), ptr);
     return success();
   }
@@ -668,17 +679,17 @@ struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
   }
 };
 
-// Stores the simulation time (i64 femtoseconds) to byte offset 0 in the
-// model instance's state storage.
+// Stores the simulation time (i64 femtoseconds) in the model instance's
+// context.
 struct SimSetTimeOpLowering : public OpConversionPattern<arc::SimSetTimeOp> {
   using OpConversionPattern::OpConversionPattern;
 
   LogicalResult
   matchAndRewrite(arc::SimSetTimeOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    // Time is stored at offset 0 in the instance storage.
-    rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getTime(),
-                                               adaptor.getInstance());
+    Value ptr = createContextGEP(rewriter, op.getLoc(), adaptor.getInstance(),
+                                 arc::kTimeOffset);
+    rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getTime(), ptr);
     return success();
   }
 };
@@ -1231,8 +1242,7 @@ struct RuntimeModelOpLowering
         namesArray.push_back('\0');
       }
       ArcTraceTap tapStruct;
-      // The runtime addresses taps relative to the context header.
-      tapStruct.stateOffset = arc::kStateOffset + tap.getStateOffset();
+      tapStruct.stateOffset = tap.getStateOffset();
       tapStruct.nameOffset = namesArray.size() - 1;
       tapStruct.typeBits = tap.getSigType().getValue().getIntOrFloatBitWidth();
       tapStruct.reserved = 0;
@@ -1359,10 +1369,8 @@ struct RuntimeModelOpLowering
     rewriter.setInsertionPointToStart(initBlock);
     auto apiVersionCst = LLVM::ConstantOp::create(
         rewriter, op.getLoc(), rewriter.getI64IntegerAttr(runtimeApiVersion));
-    // The runtime's model state includes the context header.
-    auto numStateBytesCst = LLVM::ConstantOp::create(
-        rewriter, op.getLoc(),
-        rewriter.getI64IntegerAttr(arc::kStateOffset + op.getNumStateBytes()));
+    auto numStateBytesCst = LLVM::ConstantOp::create(rewriter, op.getLoc(),
+                                                     op.getNumStateBytesAttr());
     auto nameAddr =
         LLVM::AddressOfOp::create(rewriter, op.getLoc(), nameGlobal);
     Value traceInfoPtr;

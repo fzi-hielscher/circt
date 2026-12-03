@@ -18,16 +18,16 @@ module {
     // CHECK: %[[format_str_ptr:.*]] = llvm.mlir.addressof @[[format_str]] : !llvm.ptr
     // CHECK-DAG: %[[c:.*]] = llvm.mlir.constant(24 : i8)
     // CHECK-DAG: %[[zero:.*]] = llvm.mlir.constant(0 : i8)
-    // CHECK-DAG: %[[size:.*]] = llvm.mlir.constant(27 : i64)
+    // CHECK-DAG: %[[size:.*]] = llvm.mlir.constant(67 : i64)
     // CHECK-DAG: %[[tstep:.*]] = llvm.mlir.constant(321 : i64)
     // CHECK-DAG: %[[state:.*]] = llvm.call @malloc(%[[size:.*]]) :
     // CHECK: "llvm.intr.memset"(%[[state]], %[[zero]], %[[size]]) <{isVolatile = false}>
     arc.sim.instantiate @id as %model {
-      // CHECK-NEXT: %[[i_ptr:.*]] = llvm.getelementptr %[[state]][24] : (!llvm.ptr) -> !llvm.ptr, i8
+      // CHECK-NEXT: %[[i_ptr:.*]] = llvm.getelementptr %[[state]][64] : (!llvm.ptr) -> !llvm.ptr, i8
       // CHECK-NEXT: llvm.store %[[c]], %[[i_ptr]] : i8
       arc.sim.set_input %model, "i" = %c : i8, !arc.sim.instance<@id>
 
-      // CHECK-NEXT: %[[j_ptr:.*]] = llvm.getelementptr %[[state]][25] : (!llvm.ptr) -> !llvm.ptr, i8
+      // CHECK-NEXT: %[[j_ptr:.*]] = llvm.getelementptr %[[state]][65] : (!llvm.ptr) -> !llvm.ptr, i8
       // CHECK-NEXT: llvm.store %[[c]], %[[j_ptr]] : i8
       arc.sim.set_input %model, "j" = %c : i8, !arc.sim.instance<@id>
 
@@ -35,16 +35,17 @@ module {
       arc.sim.step %model : !arc.sim.instance<@id>
 
       // CHECK-NEXT: llvm.call @id_eval(%[[state]])
-      // CHECK-NEXT: %[[told:.*]] = llvm.load %[[state]] : !llvm.ptr -> i64
+      // CHECK-NEXT: %[[time_ptr:.*]] = llvm.getelementptr %[[state]][32] : (!llvm.ptr) -> !llvm.ptr, i8
+      // CHECK-NEXT: %[[told:.*]] = llvm.load %[[time_ptr]] : !llvm.ptr -> i64
       // CHECK-NEXT: %[[tnew:.*]] = llvm.add %[[told]], %[[tstep]] : i64
-      // CHECK-NEXT: llvm.store %[[tnew]], %[[state]] : i64, !llvm.ptr
+      // CHECK-NEXT: llvm.store %[[tnew]], %[[time_ptr]] : i64, !llvm.ptr
       arc.sim.step %model by %tstep : !arc.sim.instance<@id>
 
-      // CHECK-NEXT: %[[o_ptr:.*]] = llvm.getelementptr %[[state]][26] : (!llvm.ptr) -> !llvm.ptr, i8
+      // CHECK-NEXT: %[[o_ptr:.*]] = llvm.getelementptr %[[state]][66] : (!llvm.ptr) -> !llvm.ptr, i8
       // CHECK-NEXT: %[[result:.*]] = llvm.load %[[o_ptr]] : !llvm.ptr -> i8
       %result = arc.sim.get_port %model, "o" : i8, !arc.sim.instance<@id>
 
-      // CHECK-NEXT: %[[wkup_ptr:.*]] = llvm.getelementptr %[[state]][16] : (!llvm.ptr) -> !llvm.ptr, i8
+      // CHECK-NEXT: %[[wkup_ptr:.*]] = llvm.getelementptr %[[state]][48] : (!llvm.ptr) -> !llvm.ptr, i8
       // CHECK-NEXT: %[[wkup:.*]] = llvm.load %[[wkup_ptr]] : !llvm.ptr -> i64
       %ctxt = arc.as_context %model : !arc.sim.instance<@id>
       %wkup = arc.get_next_wakeup %ctxt

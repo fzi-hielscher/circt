@@ -6,7 +6,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "circt/Dialect/Arc/ModelInfo.h"
@@ -377,7 +376,7 @@ LogicalResult GlobalRuntimeContext::buildTraceInstrumentation() {
 //                                   uint{BW}_t newValue) {
 //   // BB: "capcaityCheckBlock"
 //   const uint32_t reqSize = {BW} / 64 + 1;
-//   ArcState *runtimeState = (ArcState*)(context - sizeof(ArcState));
+//   ArcState *runtimeState = (ArcState*)context;
 //   uint64_t *oldBuffer = runtimeState->traceBuffer;
 //   const uint32_t oldSize = runtimeState->traceBufferSize;
 //   uint32_t newSize = oldSize + reqSize;
@@ -434,12 +433,10 @@ void GlobalRuntimeContext::buildTraceInstrumentationFn(Type ty) {
   auto contextPtr = capcaityCheckBlock->getArgument(0);
   auto bufferPtrPtr = LLVM::GEPOp::create(
       globalBuilder, llvmPtrTy, globalBuilder.getI8Type(), contextPtr,
-      {LLVM::GEPArg(static_cast<int>(offsetof(ArcState, traceBuffer)) -
-                    static_cast<int>(sizeof(ArcState)))});
+      {LLVM::GEPArg(static_cast<int>(offsetof(ArcState, traceBuffer)))});
   auto bufferSizePtr = LLVM::GEPOp::create(
       globalBuilder, llvmPtrTy, globalBuilder.getI8Type(), contextPtr,
-      {LLVM::GEPArg(static_cast<int>(offsetof(ArcState, traceBufferSize)) -
-                    static_cast<int>(sizeof(ArcState)))});
+      {LLVM::GEPArg(static_cast<int>(offsetof(ArcState, traceBufferSize)))});
   // > const uint32_t reqSize = {BW} / 64 + 1;
   auto requiredSize = typeQWords + 1;
   auto reqSizeCst = LLVM::ConstantOp::create(
@@ -551,7 +548,6 @@ LogicalResult RuntimeModelContext::insertTraceInstrumentation() {
     // Lookup the instrumentation function for the state's type
     auto tapId = *writeOp.getTraceTapIndex();
     assert(tapId < runtimeModelOp.getTraceTapsAttr().size());
-    auto tapAttr = cast<TraceTapAttr>(runtimeModelOp.getTraceTapsAttr()[tapId]);
     auto traceTy = GlobalRuntimeContext::getTraceExtendedType(
         writeOp.getValue().getType());
     auto instrumentFn = globalContext.getTraceInstrumentFn(traceTy);
@@ -566,15 +562,11 @@ LogicalResult RuntimeModelContext::insertTraceInstrumentation() {
         builder, hasChanged, [&](OpBuilder scfBuilder, Location loc) {
           // Pull the state write itself under the condition
           scfBuilder.clone(*writeOp.getOperation());
-          // Invoke the instrumentation function
-          auto statePtrCast = UnrealizedConversionCastOp::create(
-              scfBuilder, loc, ptrTy, writeOp.getState());
-          auto baseStatePtr = LLVM::GEPOp::create(
-              scfBuilder, loc, ptrTy, scfBuilder.getI8Type(),
-              statePtrCast.getResult(0),
-              {LLVM::GEPArg(-1 *
-                            static_cast<int32_t>(arc::kStateOffset +
-                                                 tapAttr.getStateOffset()))});
+          // Invoke the instrumentation function with the context of the
+          // model instance.
+          auto arcContext = InferredContextOp::create(scfBuilder, loc);
+          auto contextPtr = UnrealizedConversionCastOp::create(
+              scfBuilder, loc, ptrTy, arcContext.getResult());
           auto tapIdxCst = LLVM::ConstantOp::create(
               scfBuilder, loc, scfBuilder.getI64IntegerAttr(tapId));
           Value storeVal = writeOp.getValue();
@@ -582,7 +574,7 @@ LogicalResult RuntimeModelContext::insertTraceInstrumentation() {
             storeVal = LLVM::ZExtOp::create(scfBuilder, loc, traceTy, storeVal)
                            .getResult();
           LLVM::CallOp::create(scfBuilder, loc, instrumentFn,
-                               {baseStatePtr, tapIdxCst, storeVal});
+                               {contextPtr.getResult(0), tapIdxCst, storeVal});
           scf::YieldOp::create(builder, loc);
         });
     writeOp.erase();

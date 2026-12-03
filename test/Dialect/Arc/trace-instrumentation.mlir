@@ -1,4 +1,4 @@
-// RUN: circt-opt %s -arc-insert-runtime -lower-arc-to-llvm -canonicalize | FileCheck %s
+// RUN: circt-opt %s -arc-insert-runtime -arc-infer-context -lower-arc-to-llvm -canonicalize | FileCheck %s
 
 func.func @bar(%s: !arc.context, %v: i130) {
   %s1 = arc.context.state_offset %s[4] : !arc.state<i130>

@@ -37,9 +37,9 @@ func.func @Types(
 func.func @StorageTypes(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
   // State offsets are relative to the model state, which follows the context.
   %0 = arc.context.state_offset %arg0[42] : !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[66]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[106]
   %1 = arc.context.state_offset %arg0[43] : !arc.memory<4 x i1, i2>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[67]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[107]
   return %0, %1 : !arc.state<i1>, !arc.memory<4 x i1, i2>
   // CHECK: llvm.return
 }
@@ -62,7 +62,7 @@ func.func @StateAllocation(%arg0: !arc.context) {
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateUpdates(%arg0: !arc.context) {
   %0 = arc.context.state_offset %arg0[0] : !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[24]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[64]
   %1 = arc.state_read %0 : <i1>
   // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] : !llvm.ptr -> i1
   arc.state_write %0 = %1 : <i1>
@@ -76,7 +76,7 @@ func.func @StateUpdates(%arg0: !arc.context) {
 // CHECK-SAME:    %arg0: !llvm.ptr, %arg1: i1) {
 func.func @MemoryUpdates(%arg0: !arc.context, %enable: i1) {
   %0 = arc.context.state_offset %arg0[0] : !arc.memory<4 x i42, i19>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[24]
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[64]
 
   %clk = hw.constant true
   %c3_i19 = hw.constant 3 : i19
@@ -271,7 +271,7 @@ func.func @issue9171(%arg0: !arc.state<!hw.array<4xi1>>, %idx: i2) -> (i1) {
 // CHECK-SAME:  internal constant @[[NAMESYM:.+]]("fooModelName\00")
 // CHECK:  llvm.mlir.global external @arcRuntimeModel_fooModelSym() {addr_space = 0 : i32} : !llvm.struct<(i64, i64, ptr, ptr)> {
 // CHECK:    %0 = llvm.mlir.constant({{.+}} : i64) : i64
-// CHECK:    %1 = llvm.mlir.constant(1234591 : i64) : i64
+// CHECK:    %1 = llvm.mlir.constant(1234567 : i64) : i64
 // CHECK:    %2 = llvm.mlir.addressof @[[NAMESYM]] : !llvm.ptr
 // CHECK:    %3 = llvm.mlir.zero : !llvm.ptr
 // CHECK:    %4 = llvm.mlir.poison : !llvm.struct<(i64, i64, ptr, ptr)>
@@ -290,8 +290,8 @@ func.func private @Dummy(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.contex
 // CHECK-SAME: (%arg0: !llvm.ptr)
 // CHECK-SAME: -> !llvm.struct<(i64, i64, i64)>
 func.func @Time(%arg0: !arc.context) -> (i64, !llhd.time, i64) {
-  // The context is the same pointer as the storage, so it folds away.
-  // CHECK-NEXT: [[TIME:%.+]] = llvm.load %arg0 : !llvm.ptr -> i64
+  // CHECK-NEXT: [[TIME_PTR:%.+]] = llvm.getelementptr %arg0[32]
+  // CHECK-NEXT: [[TIME:%.+]] = llvm.load [[TIME_PTR]] : !llvm.ptr -> i64
   // CHECK-NOT: int_to_time
   // CHECK-NOT: time_to_int
   %0 = arc.current_time %arg0
@@ -322,10 +322,10 @@ func.func @ConstantTime() -> (!llhd.time, !llhd.time, !llhd.time) {
 // CHECK-LABEL: llvm.func @NextWakeup
 // CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[T:.*]]: i64)
 func.func @NextWakeup(%state: !arc.context, %t: i64) -> i64 {
-  // CHECK-NEXT: %[[WGEP:.*]] = llvm.getelementptr %[[STATE]][16] : (!llvm.ptr) -> !llvm.ptr, i8
+  // CHECK-NEXT: %[[WGEP:.*]] = llvm.getelementptr %[[STATE]][48] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: llvm.store %[[T]], %[[WGEP]] : i64, !llvm.ptr
   arc.set_next_wakeup %state, %t
-  // CHECK-NEXT: %[[RGEP:.*]] = llvm.getelementptr %[[STATE]][16] : (!llvm.ptr) -> !llvm.ptr, i8
+  // CHECK-NEXT: %[[RGEP:.*]] = llvm.getelementptr %[[STATE]][48] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: %[[OUT:.*]] = llvm.load %[[RGEP]] : !llvm.ptr -> i64
   %0 = arc.get_next_wakeup %state
   // CHECK-NEXT: llvm.return %[[OUT]]
@@ -336,7 +336,7 @@ func.func @NextWakeup(%state: !arc.context, %t: i64) -> i64 {
 // CHECK-LABEL: llvm.func @test_success_eval
 // CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[COND:.*]]: i1)
 func.func @test_success_eval(%state: !arc.context, %cond: i1) {
-  // CHECK-NEXT: %[[GEP:.*]] = llvm.getelementptr %[[STATE]][8] : (!llvm.ptr) -> !llvm.ptr, i8
+  // CHECK-NEXT: %[[GEP:.*]] = llvm.getelementptr %[[STATE]][40] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: %[[VAL:.*]] = llvm.mlir.constant(1 : i8) : i8
   // CHECK-NEXT: llvm.store %[[VAL]], %[[GEP]] : i8, !llvm.ptr
   // CHECK-NEXT: llvm.return
@@ -347,7 +347,7 @@ func.func @test_success_eval(%state: !arc.context, %cond: i1) {
 // CHECK-LABEL: llvm.func @test_failure_eval
 // CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[COND:.*]]: i1)
 func.func @test_failure_eval(%state: !arc.context, %cond: i1) {
-  // CHECK-NEXT: %[[GEP_FAIL:.*]] = llvm.getelementptr %[[STATE]][8] : (!llvm.ptr) -> !llvm.ptr, i8
+  // CHECK-NEXT: %[[GEP_FAIL:.*]] = llvm.getelementptr %[[STATE]][40] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: %[[VAL_FAIL:.*]] = llvm.mlir.constant(2 : i8) : i8
   // CHECK-NEXT: llvm.store %[[VAL_FAIL]], %[[GEP_FAIL]] : i8, !llvm.ptr
   // CHECK-NEXT: llvm.return

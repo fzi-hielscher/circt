@@ -20,10 +20,9 @@
 
 namespace circt::arc::runtime::impl {
 
-/// Read the simulation time from the model state. The time is stored as an i64
-/// at offset 0 of the model state.
+/// Read the simulation time from the instance's context.
 static inline int64_t readTimeFromState(const ArcState *state) {
-  return *reinterpret_cast<const int64_t *>(state->modelState);
+  return static_cast<int64_t>(state->time);
 }
 
 TraceEncoder::TraceEncoder(const ArcRuntimeModelInfo *modelInfo,

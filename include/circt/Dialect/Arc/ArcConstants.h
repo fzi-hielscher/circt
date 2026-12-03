@@ -12,14 +12,15 @@
 namespace circt {
 namespace arc {
 
-// Offsets for model state allocations.
-inline constexpr unsigned kTimeOffset = 0;
-inline constexpr unsigned kTerminateFlagOffset = 8;
-inline constexpr unsigned kNextWakeupOffset = 16;
+/// Byte offsets of the fields of a model instance's context, relative to the
+/// context pointer. These must match the `ArcState` struct of the runtime.
+inline constexpr unsigned kTimeOffset = 32;
+inline constexpr unsigned kTerminateFlagOffset = 40;
+inline constexpr unsigned kNextWakeupOffset = 48;
 
 /// Byte offset of the model state relative to the context pointer. State
 /// offsets assigned by the state allocation are relative to this offset.
-inline constexpr unsigned kStateOffset = 24;
+inline constexpr unsigned kStateOffset = 64;
 
 } // namespace arc
 
