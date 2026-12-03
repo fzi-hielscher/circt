@@ -67,6 +67,14 @@ using namespace runtime;
 // Lowering Patterns
 //===----------------------------------------------------------------------===//
 
+/// Create a pointer to the given byte offset relative to a context pointer.
+static Value createContextGEP(OpBuilder &builder, Location loc, Value context,
+                              unsigned offset) {
+  return LLVM::GEPOp::create(builder, loc, context.getType(),
+                             builder.getI8Type(), context,
+                             LLVM::GEPArg(offset));
+}
+
 static llvm::Twine evalSymbolFromModelName(StringRef modelName) {
   return modelName + "_eval";
 }
@@ -250,9 +258,9 @@ struct ContextStateOffsetOpLowering
   LogicalResult
   matchAndRewrite(arc::ContextStateOffsetOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    rewriter.replaceOpWithNewOp<LLVM::GEPOp>(
-        op, adaptor.getArcContext().getType(), rewriter.getI8Type(),
-        adaptor.getArcContext(), LLVM::GEPArg(op.getOffset()));
+    rewriter.replaceOp(op, createContextGEP(rewriter, op.getLoc(),
+                                            adaptor.getArcContext(),
+                                            op.getOffset()));
     return success();
   }
 };
@@ -421,10 +429,7 @@ struct ModelAwarePattern : public OpConversionPattern<OpTy> {
 protected:
   Value createPtrToPortState(ConversionPatternRewriter &rewriter, Location loc,
                              Value state, const StateInfo &port) const {
-    MLIRContext *ctx = rewriter.getContext();
-    return LLVM::GEPOp::create(rewriter, loc, LLVM::LLVMPointerType::get(ctx),
-                               IntegerType::get(ctx, 8), state,
-                               LLVM::GEPArg(port.offset));
+    return createContextGEP(rewriter, loc, state, port.offset);
   }
 
   llvm::DenseMap<StringRef, ModelInfoMap> &modelInfo;
@@ -1054,11 +1059,8 @@ struct TerminateOpLowering : public OpConversionPattern<arc::TerminateOp> {
     auto loc = op.getLoc();
 
     auto i8Type = rewriter.getI8Type();
-    auto ptrType = LLVM::LLVMPointerType::get(rewriter.getContext());
-
-    Value flagPtr = LLVM::GEPOp::create(
-        rewriter, loc, ptrType, i8Type, adaptor.getArcContext(),
-        ArrayRef<LLVM::GEPArg>{arc::kTerminateFlagOffset});
+    Value flagPtr = createContextGEP(rewriter, loc, adaptor.getArcContext(),
+                                     arc::kTerminateFlagOffset);
 
     uint8_t statusCode = op.getSuccess() ? 1 : 2;
     Value codeVal = LLVM::ConstantOp::create(
