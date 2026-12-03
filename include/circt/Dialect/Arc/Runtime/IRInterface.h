@@ -77,19 +77,19 @@ arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model, const char *args);
 ///
 /// This function is responsible for releasing all resources that previously
 /// have been allocated by `arcRuntimeIR_allocInstance`.
-ARC_IR_EXPORT void arcRuntimeIR_deleteInstance(uint8_t *modelState);
+ARC_IR_EXPORT void arcRuntimeIR_deleteInstance(uint8_t *context);
 
 /// Pre-Eval hook of the runtime library.
 ///
 /// Simulation drivers must call this once before every invocation of the
 /// model's `eval` function.
-ARC_IR_EXPORT void arcRuntimeIR_onEval(uint8_t *modelState);
+ARC_IR_EXPORT void arcRuntimeIR_onEval(uint8_t *context);
 
 /// Post-initialization hook of the runtime library.
 ///
 /// Simulation drivers must call this once after the invocation of the model's
 /// `initial` function.
-ARC_IR_EXPORT void arcRuntimeIR_onInitialized(uint8_t *modelState);
+ARC_IR_EXPORT void arcRuntimeIR_onInitialized(uint8_t *context);
 
 /// Prints a formatted string to stdout.
 ///
@@ -119,13 +119,13 @@ ARC_IR_EXPORT uint8_t *arcRuntimeIR_getStderrStream();
 /// Release the active trace buffer and request an empty new buffer.
 ///
 /// Invoked by the model to signal that the currently active trace buffer,
-/// referenced by `modelState->traceBuffer` is ready for processing and
-/// contains `modelState->traceBufferSize` valid uint64_t words.
+/// referenced by `context->traceBuffer` is ready for processing and
+/// contains `context->traceBufferSize` valid uint64_t words.
 ///
 /// The runtime must return a pointer to a valid storage of at least
 /// `traceBufferCapacity` x uint64_t size, which will become the new active
 /// trace buffer.
-ARC_IR_EXPORT uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *modelState);
+ARC_IR_EXPORT uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *context);
 
 // NOLINTEND(readability-identifier-naming)
 #endif // CIRCT_DIALECT_ARC_RUNTIME_IRINTERFACE_H

@@ -372,18 +372,18 @@ LogicalResult GlobalRuntimeContext::buildTraceInstrumentation() {
 // Pseudocode of the constructed function:
 //
 //
-// void _arc_trace_instrument_i{BW}(uint8_t *modelState, uint64_t traceTapId,
+// void _arc_trace_instrument_i{BW}(uint8_t *context, uint64_t traceTapId,
 //                                   uint{BW}_t newValue) {
 //   // BB: "capcaityCheckBlock"
 //   const uint32_t reqSize = {BW} / 64 + 1;
-//   ArcState *runtimeState = (ArcState*)(modelState - sizeof(ArcState));
+//   ArcState *runtimeState = (ArcState*)(context - sizeof(ArcState));
 //   uint64_t *oldBuffer = runtimeState->traceBuffer;
 //   const uint32_t oldSize = runtimeState->traceBufferSize;
 //   uint32_t newSize = oldSize + reqSize;
 //   uint64_t *storePtr = &oldBuffer[oldSize];
 //   if (newSize >= runtime::defaultTraceBufferCapacity) [[unlikely]] {
 //     // BB: "swapBufferBlock"
-//     storePtr = arcRuntimeIR_swapTraceBuffer(modelState);
+//     storePtr = arcRuntimeIR_swapTraceBuffer(context);
 //     runtimeState->traceBuffer = storePtr;
 //     newSize = reqSize;
 //   }
@@ -430,13 +430,13 @@ void GlobalRuntimeContext::buildTraceInstrumentationFn(Type ty) {
 
   // --- capcaityCheckBlock ---
   globalBuilder.setInsertionPointToStart(capcaityCheckBlock);
-  auto modelStatePtr = capcaityCheckBlock->getArgument(0);
+  auto contextPtr = capcaityCheckBlock->getArgument(0);
   auto bufferPtrPtr = LLVM::GEPOp::create(
-      globalBuilder, llvmPtrTy, globalBuilder.getI8Type(), modelStatePtr,
+      globalBuilder, llvmPtrTy, globalBuilder.getI8Type(), contextPtr,
       {LLVM::GEPArg(static_cast<int>(offsetof(ArcState, traceBuffer)) -
                     static_cast<int>(sizeof(ArcState)))});
   auto bufferSizePtr = LLVM::GEPOp::create(
-      globalBuilder, llvmPtrTy, globalBuilder.getI8Type(), modelStatePtr,
+      globalBuilder, llvmPtrTy, globalBuilder.getI8Type(), contextPtr,
       {LLVM::GEPArg(static_cast<int>(offsetof(ArcState, traceBufferSize)) -
                     static_cast<int>(sizeof(ArcState)))});
   // > const uint32_t reqSize = {BW} / 64 + 1;
@@ -470,9 +470,9 @@ void GlobalRuntimeContext::buildTraceInstrumentationFn(Type ty) {
 
   // --- swapBufferBlock ---
   globalBuilder.setInsertionPointToStart(swapBufferBlock);
-  // > storePtr = arcRuntimeIR_swapTraceBuffer(modelState);
+  // > storePtr = arcRuntimeIR_swapTraceBuffer(context);
   auto swapCall = LLVM::CallOp::create(
-      globalBuilder, swapTraceBufferFn.llvmFuncOp, {modelStatePtr});
+      globalBuilder, swapTraceBufferFn.llvmFuncOp, {contextPtr});
   // > runtimeState->traceBuffer = storePtr;
   LLVM::StoreOp::create(globalBuilder, swapCall.getResult(), bufferPtrPtr);
   LLVM::BrOp::create(globalBuilder, {swapCall.getResult(), reqSizeCst},

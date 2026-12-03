@@ -90,22 +90,27 @@ ArcState *arcRuntimeGetStateFromModelState(uint8_t *modelState,
 
 // --- IR Exports ---
 
+/// Convert a context pointer passed in from the model to the `ArcState` struct.
+static ArcState *getStateFromContext(const uint8_t *context) {
+  return arcRuntimeGetStateFromModelState(const_cast<uint8_t *>(context), 0);
+}
+
 uint8_t *arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model,
                                     const char *args) {
   ArcState *statePtr = arcRuntimeAllocateInstance(model, args);
   return statePtr->modelState;
 }
 
-void arcRuntimeIR_onEval(uint8_t *modelState) {
-  arcRuntimeOnEval(arcRuntimeGetStateFromModelState(modelState, 0));
+void arcRuntimeIR_onEval(uint8_t *context) {
+  arcRuntimeOnEval(getStateFromContext(context));
 }
 
-void arcRuntimeIR_onInitialized(uint8_t *modelState) {
-  arcRuntimeOnInitialized(arcRuntimeGetStateFromModelState(modelState, 0));
+void arcRuntimeIR_onInitialized(uint8_t *context) {
+  arcRuntimeOnInitialized(getStateFromContext(context));
 }
 
-void arcRuntimeIR_deleteInstance(uint8_t *modelState) {
-  arcRuntimeDeleteInstance(arcRuntimeGetStateFromModelState(modelState, 0));
+void arcRuntimeIR_deleteInstance(uint8_t *context) {
+  arcRuntimeDeleteInstance(getStateFromContext(context));
 }
 
 static void formatToStream(llvm::raw_ostream &os, const FmtDescriptor *fmt,
@@ -175,13 +180,8 @@ uint8_t *arcRuntimeIR_getStderrStream() {
   return reinterpret_cast<uint8_t *>(&llvm::errs());
 }
 
-uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *modelState) {
-  auto *modPtr = static_cast<const uint8_t *>(modelState);
-  auto *statePtr =
-      reinterpret_cast<const ArcState *>(modPtr - sizeof(ArcState));
-  if (statePtr->magic != ARC_RUNTIME_MAGIC)
-    impl::fatalError("Incorrect magic number for state");
-  return getModelInstance(statePtr)->swapTraceBuffer();
+uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *context) {
+  return getModelInstance(getStateFromContext(context))->swapTraceBuffer();
 }
 
 #ifdef ARC_RUNTIME_JIT_BIND

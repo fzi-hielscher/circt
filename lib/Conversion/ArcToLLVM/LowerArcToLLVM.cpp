@@ -1071,7 +1071,7 @@ struct TerminateOpLowering : public OpConversionPattern<arc::TerminateOp> {
   }
 };
 
-// Loads the next wakeup time (i64 femtoseconds) from the model's storage at
+// Loads the next wakeup time (i64 femtoseconds) from the model's context at
 // `kNextWakeupOffset`.
 struct GetNextWakeupOpLowering
     : public OpConversionPattern<arc::GetNextWakeupOp> {
@@ -1091,7 +1091,7 @@ struct GetNextWakeupOpLowering
   }
 };
 
-// Stores the next wakeup time (i64 femtoseconds) to the model's storage at
+// Stores the next wakeup time (i64 femtoseconds) to the model's context at
 // `kNextWakeupOffset`.
 struct SetNextWakeupOpLowering
     : public OpConversionPattern<arc::SetNextWakeupOp> {

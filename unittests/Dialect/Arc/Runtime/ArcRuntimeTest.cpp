@@ -81,21 +81,21 @@ TEST(ArcRuntimeTest, InstanceLifecycleIR) {
   bogusModel.apiVersion = ARC_RUNTIME_API_VERSION;
   bogusModel.modelName = "bogus";
   bogusModel.numStateBytes = bogusStateBytes;
-  uint8_t *modelState = api.fnAllocInstance(&bogusModel, nullptr);
-  EXPECT_NE(modelState, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(modelState, 0);
+  uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
+  EXPECT_NE(context, nullptr);
+  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
   EXPECT_EQ(state->magic, ARC_RUNTIME_MAGIC);
   EXPECT_NE(state->impl, nullptr);
-  EXPECT_EQ(&state->modelState[0], modelState);
+  EXPECT_EQ(&state->modelState[0], context);
   EXPECT_EQ((intptr_t)(state->modelState) % 16, 0);
   bool notZero = false;
   for (uint64_t i = 0; i < bogusStateBytes; ++i)
     notZero |= (state->modelState[i] != 0);
   EXPECT_FALSE(notZero);
-  api.fnOnInitialized(modelState);
+  api.fnOnInitialized(context);
   for (auto i = 0; i < 128; ++i)
-    api.fnOnEval(modelState);
-  api.fnDeleteInstance(modelState);
+    api.fnOnEval(context);
+  api.fnDeleteInstance(context);
 }
 
 // Runtime should accept a valid trace buffer
@@ -120,9 +120,9 @@ TEST(ArcRuntimeTest, SwapTraceBuffer) {
   traceTap.nameOffset = 0;
   traceTap.typeBits = 32;
 
-  uint8_t *modelState = api.fnAllocInstance(&bogusModel, nullptr);
-  ASSERT_NE(modelState, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(modelState, 0);
+  uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
+  ASSERT_NE(context, nullptr);
+  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
   EXPECT_NE(state->traceBuffer, nullptr);
 
   memset(state->traceBuffer, 0, traceInfo.traceBufferCapacity * 8);
@@ -130,7 +130,7 @@ TEST(ArcRuntimeTest, SwapTraceBuffer) {
   state->traceBuffer = api.fnSwapTraceBuffer(state->modelState);
   EXPECT_NE(state->traceBuffer, nullptr);
 
-  api.fnDeleteInstance(modelState);
+  api.fnDeleteInstance(context);
 }
 
 // Runtime should error on overwritten trace buffer sentinel
@@ -155,9 +155,9 @@ TEST(ArcRuntimeTest, TraceBufferOverflow) {
   traceTap.nameOffset = 0;
   traceTap.typeBits = 32;
 
-  uint8_t *modelState = api.fnAllocInstance(&bogusModel, nullptr);
-  ASSERT_NE(modelState, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(modelState, 0);
+  uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
+  ASSERT_NE(context, nullptr);
+  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
   ASSERT_NE(state->traceBuffer, nullptr);
 
   // Write one byte over limit
@@ -188,9 +188,9 @@ TEST(ArcRuntimeTest, TraceBufferExceededCapacity) {
   traceTap.nameOffset = 0;
   traceTap.typeBits = 32;
 
-  uint8_t *modelState = api.fnAllocInstance(&bogusModel, nullptr);
-  ASSERT_NE(modelState, nullptr);
-  ArcState *state = arcRuntimeGetStateFromModelState(modelState, 0);
+  uint8_t *context = api.fnAllocInstance(&bogusModel, nullptr);
+  ASSERT_NE(context, nullptr);
+  ArcState *state = arcRuntimeGetStateFromModelState(context, 0);
   ASSERT_NE(state->traceBuffer, nullptr);
 
   memset(state->traceBuffer, 0, traceInfo.traceBufferCapacity * 8);

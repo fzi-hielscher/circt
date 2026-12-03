@@ -67,10 +67,10 @@ class {{ model.name }} {
 public:
 
 #ifndef ARC_USE_COMPILED_RUNTIME_LIB
-  std::vector<uint8_t> storage;
+  std::vector<uint8_t> context;
 #else
   ArcState *runtimeInstance;
-  uint8_t *storage;
+  uint8_t *context;
 #endif
 
   {{ model.name }}View view;
@@ -78,26 +78,26 @@ public:
 #ifdef ARC_USE_COMPILED_RUNTIME_LIB
   explicit {{ model.name }}(const char* runtimeArgs = nullptr)  :
     runtimeInstance(arcRuntimeAllocateInstance(&arcRuntimeModel_{{ model.name }}, runtimeArgs)),
-    storage(runtimeInstance->modelState),
-    view(&storage[0])
+    context(runtimeInstance->modelState),
+    view(&context[0])
   {
 {% if model.initialFnSym %}
-    {{ model.initialFnSym }}(&storage[0]);
+    {{ model.initialFnSym }}(&context[0]);
 {% endif %}
     arcRuntimeOnInitialized(runtimeInstance);
   }
 
   ~{{ model.name }}() {
     arcRuntimeDeleteInstance(runtimeInstance);
-    storage = nullptr;
+    context = nullptr;
     runtimeInstance = nullptr;
   }
 #else // ARC_USE_COMPILED_RUNTIME_LIB
   {{ model.name }}() :
-    storage({{ model.name }}Layout::numStateBytes, 0), view(&storage[0])
+    context({{ model.name }}Layout::numStateBytes, 0), view(&context[0])
   {
 {% if model.initialFnSym %}
-    {{ model.initialFnSym }}(&storage[0]);
+    {{ model.initialFnSym }}(&context[0]);
 {% endif %}
   }
 #endif // ARC_USE_COMPILED_RUNTIME_LIB
@@ -106,11 +106,11 @@ public:
 #ifdef ARC_USE_COMPILED_RUNTIME_LIB
     arcRuntimeOnEval(runtimeInstance);
 #endif
-    {{ model.name }}_eval(&storage[0]);
+    {{ model.name }}_eval(&context[0]);
   }
 
   ValueChangeDump<{{ model.name }}Layout> vcd(std::basic_ostream<char> &os) {
-    ValueChangeDump<{{ model.name }}Layout> vcd(os, &storage[0]);
+    ValueChangeDump<{{ model.name }}Layout> vcd(os, &context[0]);
     vcd.writeHeader();
     vcd.writeDumpvars();
     return vcd;
