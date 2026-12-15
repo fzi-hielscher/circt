@@ -1,12 +1,8 @@
 // RUN: circt-opt %s --arc-insert-runtime --split-input-file | FileCheck %s --check-prefixes=CHECK,NOARGS
 // RUN: circt-opt %s --arc-insert-runtime="trace-file=C:\tcf.abc extra-args='debug;bar'" --split-input-file | FileCheck %s --check-prefixes=CHECK,RTARGS
 
-// CHECK-DAG: llvm.func @arcRuntimeIR_allocInstance(!llvm.ptr, !llvm.ptr) -> (!llvm.ptr {llvm.align = 16 : i64, llvm.noalias, llvm.nonnull, llvm.noundef})
-// CHECK-DAG: llvm.func @arcRuntimeIR_deleteInstance(!llvm.ptr)
-// CHECK-DAG: llvm.func @arcRuntimeIR_initialize(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
-// CHECK-DAG: llvm.func @arcRuntimeIR_eval(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
-// CHECK-DAG: llvm.func @arcRuntimeIR_run(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
-// CHECK-DAG: llvm.func @arcRuntimeIR_finalize(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
+// The runtime functions are declared by the LLVM lowering, not by this pass.
+// CHECK-NOT: llvm.func @arcRuntimeIR_
 // CHECK-DAG: arc.runtime.model @arcRuntimeModel_counter "counter" numStateBytes 4 initial @counter_initial eval @counter_eval final @counter_final{{$}}
 
 arc.runtime.model @noTouchy "dontTouch" numStateBytes 4 eval @counter_eval

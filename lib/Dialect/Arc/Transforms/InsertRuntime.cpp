@@ -10,7 +10,6 @@
 #include "circt/Dialect/Arc/ArcPasses.h"
 #include "circt/Dialect/Arc/ModelInfo.h"
 #include "circt/Dialect/Arc/Runtime/Common.h"
-#include "circt/Dialect/Arc/Runtime/JITBind.h"
 #include "circt/Dialect/Arc/Runtime/TraceTaps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Dialect/LLVMIR/LLVMTypes.h"
@@ -34,98 +33,6 @@ using namespace arc;
 
 namespace {
 
-// API Helpers
-struct RuntimeFunction {
-  LLVM::LLVMFuncOp llvmFuncOp = {};
-  bool used = false;
-
-protected:
-  // Add attributes for passing the model state pointer to the runtime library
-  void setModelStateArgAttrs(OpBuilder &builder, unsigned argIndex,
-                             bool isMutable) {
-    llvmFuncOp.setArgAttr(0, LLVM::LLVMDialect::getNoCaptureAttrName(),
-                          builder.getUnitAttr());
-    llvmFuncOp.setArgAttr(0, LLVM::LLVMDialect::getNoFreeAttrName(),
-                          builder.getUnitAttr());
-    llvmFuncOp.setArgAttr(0, LLVM::LLVMDialect::getNoAliasAttrName(),
-                          builder.getUnitAttr());
-    if (!isMutable)
-      llvmFuncOp.setArgAttr(0, LLVM::LLVMDialect::getReadonlyAttrName(),
-                            builder.getUnitAttr());
-  }
-};
-
-struct AllocInstanceFunction : public RuntimeFunction {
-  explicit AllocInstanceFunction(ImplicitLocOpBuilder &builder) {
-    /*
-     uint8_t *
-     arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model, const char
-     *args);
-    */
-    auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, runtime::APICallbacks::symNameAllocInstance,
-        LLVM::LLVMFunctionType::get(ptrTy, {ptrTy, ptrTy}));
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getNoAliasAttrName(),
-                             builder.getUnitAttr());
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getNoUndefAttrName(),
-                             builder.getUnitAttr());
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getNonNullAttrName(),
-                             builder.getUnitAttr());
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getAlignAttrName(),
-                             builder.getI64IntegerAttr(16));
-  }
-};
-
-struct DeleteInstanceFunction : public RuntimeFunction {
-  explicit DeleteInstanceFunction(ImplicitLocOpBuilder &builder) {
-    /*
-     void arcRuntimeIR_deleteInstance(uint8_t *modelState);
-    */
-    auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    auto voidTy = LLVM::LLVMVoidType::get(builder.getContext());
-    llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, runtime::APICallbacks::symNameDeleteInstance,
-        LLVM::LLVMFunctionType::get(voidTy, {ptrTy}));
-  }
-};
-
-/// A runtime lifecycle function taking the model state and returning the
-/// instance's termination status.
-struct LifecycleFunction : public RuntimeFunction {
-  /*
-   uint64_t arcRuntimeIR_<name>(uint8_t *modelState);
-  */
-  LifecycleFunction(ImplicitLocOpBuilder &builder, StringRef name) {
-    auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, name,
-        LLVM::LLVMFunctionType::get(builder.getI64Type(), {ptrTy}));
-    setModelStateArgAttrs(builder, 0, true);
-  }
-};
-
-struct SwapTraceBufferFunction : public RuntimeFunction {
-  explicit SwapTraceBufferFunction(ImplicitLocOpBuilder &builder) {
-    /*
-     uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *modelState);
-    */
-    auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, runtime::APICallbacks::symNameSwapTraceBuffer,
-        LLVM::LLVMFunctionType::get(ptrTy, {ptrTy}));
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getNoAliasAttrName(),
-                             builder.getUnitAttr());
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getNoUndefAttrName(),
-                             builder.getUnitAttr());
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getNonNullAttrName(),
-                             builder.getUnitAttr());
-    llvmFuncOp.setResultAttr(0, LLVM::LLVMDialect::getAlignAttrName(),
-                             builder.getI64IntegerAttr(8));
-    setModelStateArgAttrs(builder, 0, false);
-  }
-};
-
 // Lowering Helpers
 
 struct RuntimeModelContext; // Forward declaration
@@ -136,20 +43,7 @@ struct GlobalRuntimeContext {
   /// Constructs a global context and adds the available runtime API function
   /// declarations to the MLIR module
   explicit GlobalRuntimeContext(ModuleOp moduleOp)
-      : mlirModuleOp(moduleOp), globalBuilder(createBuilder(moduleOp)),
-        allocInstanceFn(globalBuilder), deleteInstanceFn(globalBuilder),
-        initializeFn(globalBuilder, runtime::APICallbacks::symNameInitialize),
-        evalFn(globalBuilder, runtime::APICallbacks::symNameEval),
-        runFn(globalBuilder, runtime::APICallbacks::symNameRun),
-        finalizeFn(globalBuilder, runtime::APICallbacks::symNameFinalize),
-        swapTraceBufferFn(globalBuilder) {}
-
-  /// Delete all API functions that are never called
-  void deleteUnusedFunctions() {
-    for (auto *fn : apiFunctions)
-      if (!fn->used)
-        fn->llvmFuncOp->erase();
-  }
+      : mlirModuleOp(moduleOp), globalBuilder(createBuilder(moduleOp)) {}
 
   /// Map a type to its corresponding data type in the trace buffer
   static Type getTraceExtendedType(Type stateType) {
@@ -180,18 +74,6 @@ struct GlobalRuntimeContext {
   ModuleOp mlirModuleOp;
   /// Builder for global operations
   ImplicitLocOpBuilder globalBuilder;
-
-  // API Functions
-  AllocInstanceFunction allocInstanceFn;
-  DeleteInstanceFunction deleteInstanceFn;
-  LifecycleFunction initializeFn;
-  LifecycleFunction evalFn;
-  LifecycleFunction runFn;
-  LifecycleFunction finalizeFn;
-  SwapTraceBufferFunction swapTraceBufferFn;
-  const std::array<RuntimeFunction *, 7> apiFunctions = {
-      &allocInstanceFn, &deleteInstanceFn, &initializeFn,     &evalFn,
-      &runFn,           &finalizeFn,       &swapTraceBufferFn};
 
   // Maps model symbol name to model context
   SmallDenseMap<StringAttr, std::unique_ptr<RuntimeModelContext>> models;
@@ -337,8 +219,6 @@ LogicalResult GlobalRuntimeContext::buildTraceInstrumentation() {
           models, [](auto &modelIt) { return modelIt.second->hasTraceTaps(); }))
     return success();
 
-  swapTraceBufferFn.used = true;
-
   mlirModuleOp.getBody()->walk([&](StateWriteOp writeOp) {
     if (!writeOp.getTraceTapModel().has_value())
       return;
@@ -459,11 +339,14 @@ void GlobalRuntimeContext::buildTraceInstrumentationFn(Type ty) {
   // --- swapBufferBlock ---
   globalBuilder.setInsertionPointToStart(swapBufferBlock);
   // > storePtr = arcRuntimeIR_swapTraceBuffer(modelState);
-  auto swapCall = LLVM::CallOp::create(
-      globalBuilder, swapTraceBufferFn.llvmFuncOp, {modelStatePtr});
+  auto modelStateCtx = UnrealizedConversionCastOp::create(
+                           globalBuilder, ContextType::get(ctx), modelStatePtr)
+                           .getResult(0);
+  auto swapCall = RuntimeCallSwapTraceBufferOp::create(globalBuilder, llvmPtrTy,
+                                                       modelStateCtx);
   // > runtimeState->traceBuffer = storePtr;
-  LLVM::StoreOp::create(globalBuilder, swapCall.getResult(), bufferPtrPtr);
-  LLVM::BrOp::create(globalBuilder, {swapCall.getResult(), reqSizeCst},
+  LLVM::StoreOp::create(globalBuilder, swapCall.getBuffer(), bufferPtrPtr);
+  LLVM::BrOp::create(globalBuilder, {swapCall.getBuffer(), reqSizeCst},
                      bufferStoreBlock);
 
   // --- bufferStoreBlock ---
@@ -520,15 +403,6 @@ LogicalResult GlobalRuntimeContext::buildRuntimeModelOps() {
 
 // Lower the model and all of its instances
 LogicalResult RuntimeModelContext::lower() {
-  // The `arc.sim.instantiate`, `arc.sim.step`, and `arc.sim.run` lowerings call
-  // the runtime's allocation and lifecycle functions for instances with a
-  // runtime model.
-  auto &ctx = globalContext;
-  if (!instances.empty())
-    for (RuntimeFunction *fn : std::array<RuntimeFunction *, 6>{
-             &ctx.allocInstanceFn, &ctx.deleteInstanceFn, &ctx.initializeFn,
-             &ctx.evalFn, &ctx.runFn, &ctx.finalizeFn})
-      fn->used = true;
   return insertTraceInstrumentation();
 }
 
@@ -614,6 +488,5 @@ void InsertRuntimePass::runOnOperation() {
       signalPassFailure();
   }
 
-  globalContext->deleteUnusedFunctions();
   markAnalysesPreserved<ModelInfoAnalysis>();
 }

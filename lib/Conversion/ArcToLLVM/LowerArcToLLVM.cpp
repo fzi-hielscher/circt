@@ -16,7 +16,6 @@
 #include "circt/Dialect/Arc/ModelInfo.h"
 #include "circt/Dialect/Arc/Runtime/Common.h"
 #include "circt/Dialect/Arc/Runtime/FmtDescriptor.h"
-#include "circt/Dialect/Arc/Runtime/JITBind.h"
 #include "circt/Dialect/Arc/Runtime/TraceTaps.h"
 #include "circt/Dialect/Comb/CombOps.h"
 #include "circt/Dialect/LLHD/LLHDOps.h"
@@ -63,6 +62,9 @@ using namespace arc;
 using namespace hw;
 using namespace runtime;
 
+#define GET_ARC_RUNTIME_CALL_LOWERING
+#include "circt/Dialect/Arc/ArcRuntimeCallLowering.cpp.inc"
+
 //===----------------------------------------------------------------------===//
 // Lowering Patterns
 //===----------------------------------------------------------------------===//
@@ -72,6 +74,33 @@ namespace {
 /// Removes `arc.model` ops. The model's behavior lives in its initial, eval,
 /// and final functions, and its storage layout has already been collected into
 /// the model info, so nothing in the model body is needed anymore.
+/// Create a call of the runtime function corresponding to `OpTy`. The function
+/// is declared by `declareArcRuntimeFunctions` before the conversion starts.
+template <typename OpTy>
+static LLVM::CallOp createRuntimeCall(OpBuilder &builder, Location loc,
+                                      ValueRange operands) {
+  using Info = ArcRuntimeCallInfo<OpTy>;
+  auto *ctx = builder.getContext();
+  return LLVM::CallOp::create(builder, loc, Info::getFunctionType(ctx),
+                              FlatSymbolRefAttr::get(ctx, Info::symbol),
+                              operands);
+}
+
+/// Lowers an `arc.runtime_call.*` op to a call of its runtime function.
+template <typename OpTy>
+struct RuntimeCallOpLowering : public OpConversionPattern<OpTy> {
+  using OpConversionPattern<OpTy>::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(OpTy op, typename OpTy::Adaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const final {
+    auto call =
+        createRuntimeCall<OpTy>(rewriter, op.getLoc(), adaptor.getOperands());
+    rewriter.replaceOp(op, call.getResults());
+    return success();
+  }
+};
+
 struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult
@@ -451,28 +480,21 @@ struct SimInstantiateOpLowering
     auto rtModelPtr = LLVM::AddressOfOp::create(rewriter, loc, ptrTy,
                                                 op.getRuntimeModelAttr())
                           .getResult();
-    Value allocated =
-        LLVM::CallOp::create(rewriter, loc, {ptrTy},
-                             runtime::APICallbacks::symNameAllocInstance,
-                             {rtModelPtr, runtimeArgs})
-            .getResult();
+    Value allocated = createRuntimeCall<RuntimeCallAllocInstanceOp>(
+                          rewriter, loc, {rtModelPtr, runtimeArgs})
+                          .getResult();
     if (op.getRuntimeArgs().has_value())
       LLVM::LifetimeEndOp::create(rewriter, loc, runtimeArgs);
 
     // Run the instance through its lifecycle. The runtime calls the model's
     // initial and final functions and reports the termination status.
-    auto i64Ty = rewriter.getI64Type();
-    LLVM::CallOp::create(rewriter, loc, {i64Ty},
-                         runtime::APICallbacks::symNameInitialize, {allocated});
+    createRuntimeCall<RuntimeCallInitializeOp>(rewriter, loc, {allocated});
     rewriter.inlineBlockBefore(&adaptor.getBody().getBlocks().front(), op,
                                {allocated});
-    auto status = LLVM::CallOp::create(rewriter, loc, {i64Ty},
-                                       runtime::APICallbacks::symNameFinalize,
-                                       {allocated})
-                      .getResult();
-    LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                         runtime::APICallbacks::symNameDeleteInstance,
-                         {allocated});
+    auto status =
+        createRuntimeCall<RuntimeCallFinalizeOp>(rewriter, loc, {allocated})
+            .getResult();
+    createRuntimeCall<RuntimeCallDeleteInstanceOp>(rewriter, loc, {allocated});
 
     rewriter.replaceOp(op, status);
     return success();
@@ -544,11 +566,9 @@ struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
   LogicalResult
   matchAndRewrite(arc::SimStepOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto status =
-        LLVM::CallOp::create(rewriter, op.getLoc(), {rewriter.getI64Type()},
-                             runtime::APICallbacks::symNameEval,
-                             {adaptor.getInstance()})
-            .getResult();
+    auto status = createRuntimeCall<RuntimeCallEvalOp>(rewriter, op.getLoc(),
+                                                       {adaptor.getInstance()})
+                      .getResult();
 
     if (adaptor.getTimePostIncrement()) {
       // Increment time after step
@@ -574,9 +594,9 @@ struct SimRunOpLowering : public OpConversionPattern<arc::SimRunOp> {
   LogicalResult
   matchAndRewrite(arc::SimRunOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    rewriter.replaceOpWithNewOp<LLVM::CallOp>(
-        op, TypeRange{rewriter.getI64Type()}, runtime::APICallbacks::symNameRun,
-        ValueRange{adaptor.getInstance()});
+    auto call = createRuntimeCall<RuntimeCallRunOp>(rewriter, op.getLoc(),
+                                                    {adaptor.getInstance()});
+    rewriter.replaceOp(op, call.getResults());
     return success();
   }
 };
@@ -864,27 +884,10 @@ foldFormatString(ConversionPatternRewriter &rewriter, Value fstringValue,
           [](Operation *op) -> FailureOr<FormatInfo> { return failure(); });
 }
 
-FailureOr<LLVM::CallOp> emitFmtCall(OpBuilder &builder, Location loc,
-                                    StringCache &stringCache,
-                                    ArrayRef<FmtDescriptor> descriptors,
-                                    ValueRange args, Value stream = {}) {
-  ModuleOp moduleOp =
-      builder.getInsertionBlock()->getParent()->getParentOfType<ModuleOp>();
-  MLIRContext *ctx = builder.getContext();
-  auto ptrType = LLVM::LLVMPointerType::get(ctx);
-  SmallVector<Type, 2> paramTypes;
-  StringRef symbolName = runtime::APICallbacks::symNameFormat;
-  if (stream) {
-    symbolName = runtime::APICallbacks::symNameFormatToStream;
-    paramTypes.push_back(ptrType);
-  }
-  paramTypes.push_back(ptrType);
-
-  auto func = LLVM::lookupOrCreateFn(builder, moduleOp, symbolName, paramTypes,
-                                     LLVM::LLVMVoidType::get(ctx), true);
-  if (failed(func))
-    return func;
-
+LLVM::CallOp emitFmtCall(OpBuilder &builder, Location loc,
+                         StringCache &stringCache,
+                         ArrayRef<FmtDescriptor> descriptors, ValueRange args,
+                         Value stream = {}) {
   StringRef rawDescriptors(reinterpret_cast<const char *>(descriptors.data()),
                            descriptors.size() * sizeof(FmtDescriptor));
   Value fmtPtr = stringCache.getOrCreate(builder, rawDescriptors);
@@ -894,7 +897,10 @@ FailureOr<LLVM::CallOp> emitFmtCall(OpBuilder &builder, Location loc,
     argsVec.push_back(stream);
   argsVec.push_back(fmtPtr);
   argsVec.append(args.begin(), args.end());
-  auto result = LLVM::CallOp::create(builder, loc, func.value(), argsVec);
+  auto result =
+      stream ? createRuntimeCall<RuntimeCallFormatToStreamOp>(builder, loc,
+                                                              argsVec)
+             : createRuntimeCall<RuntimeCallFormatOp>(builder, loc, argsVec);
 
   for (Value arg : args) {
     Operation *definingOp = arg.getDefiningOp();
@@ -906,33 +912,19 @@ FailureOr<LLVM::CallOp> emitFmtCall(OpBuilder &builder, Location loc,
   return result;
 }
 
-template <typename SourceOp>
+/// Lowers a sim stream op to a call of the runtime function `RuntimeCallOpTy`.
+template <typename SourceOp, typename RuntimeCallOpTy>
 struct SimStreamOpLowering : public OpConversionPattern<SourceOp> {
-  SimStreamOpLowering(const TypeConverter &typeConverter, MLIRContext *context,
-                      StringRef symbolName)
-      : OpConversionPattern<SourceOp>(typeConverter, context),
-        symbolName(symbolName) {}
+  using OpConversionPattern<SourceOp>::OpConversionPattern;
 
   LogicalResult
   matchAndRewrite(SourceOp op, typename SourceOp::Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    ModuleOp moduleOp = op->template getParentOfType<ModuleOp>();
-    if (!moduleOp)
-      return failure();
-
-    auto ptrType = LLVM::LLVMPointerType::get(rewriter.getContext());
-    auto func =
-        LLVM::lookupOrCreateFn(rewriter, moduleOp, symbolName, {}, ptrType);
-    if (failed(func))
-      return failure();
-
     auto call =
-        LLVM::CallOp::create(rewriter, op.getLoc(), func.value(), ValueRange{});
+        createRuntimeCall<RuntimeCallOpTy>(rewriter, op.getLoc(), ValueRange{});
     rewriter.replaceOp(op, call.getResults());
     return success();
   }
-
-  StringRef symbolName;
 };
 
 struct SimPrintFormattedProcOpLowering
@@ -956,9 +948,7 @@ struct SimPrintFormattedProcOpLowering
     auto result =
         emitFmtCall(rewriter, op.getLoc(), stringCache, formatInfo->descriptors,
                     formatInfo->args, adaptor.getStream());
-    if (failed(result))
-      return failure();
-    rewriter.replaceOp(op, result.value());
+    rewriter.replaceOp(op, result);
 
     return success();
   }
@@ -1688,6 +1678,11 @@ struct LowerArcToLLVMPass
 } // namespace
 
 void LowerArcToLLVMPass::runOnOperation() {
+  // Declare the runtime library's functions up front, such that the lowering
+  // patterns can refer to them without modifying the module's symbol table.
+  if (failed(declareArcRuntimeFunctions(getOperation())))
+    return signalPassFailure();
+
   // Add `dereferenceable(<N>)` attributes to all function arguments that take
   // ArrayRefTypes.
   for (func::FuncOp func : getOperation().getOps<func::FuncOp>()) {
@@ -1833,10 +1828,12 @@ void LowerArcToLLVMPass::runOnOperation() {
   StringCache stringCache;
   patterns.add<SimEmitValueOpLowering, SimPrintFormattedProcOpLowering>(
       converter, &getContext(), stringCache);
-  patterns.add<SimStreamOpLowering<sim::StdoutStreamOp>>(
-      converter, &getContext(), runtime::APICallbacks::symNameGetStdoutStream);
-  patterns.add<SimStreamOpLowering<sim::StderrStreamOp>>(
-      converter, &getContext(), runtime::APICallbacks::symNameGetStderrStream);
+  patterns.add<
+      SimStreamOpLowering<sim::StdoutStreamOp, RuntimeCallGetStdoutStreamOp>,
+      SimStreamOpLowering<sim::StderrStreamOp, RuntimeCallGetStderrStreamOp>>(
+      converter, &getContext());
+  populateArcRuntimeCallPatterns<RuntimeCallOpLowering>(patterns, converter,
+                                                        &getContext());
 
   auto &modelInfo = getAnalysis<ModelInfoAnalysis>();
   llvm::DenseMap<StringRef, ModelStates> modelMap(modelInfo.infoMap.size());

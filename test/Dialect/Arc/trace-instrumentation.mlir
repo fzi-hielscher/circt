@@ -19,6 +19,7 @@ arc.model @foo io !hw.modty<> storageBytes 17 eval @foo_eval traceTaps [#arc.tra
 ^bb0(%arg0: !arc.context):
 }
 
+// CHECK-DAG: llvm.func @arcRuntimeIR_swapTraceBuffer(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree, llvm.readonly}) -> (!llvm.ptr {llvm.align = 8 : i64, llvm.noalias, llvm.nonnull, llvm.noundef})
 // CHECK-DAG: llvm.func private @_arc_trace_instrument_i192(%arg0: !llvm.ptr, %arg1: i64, %arg2: i192)
 // CHECK-DAG: llvm.func private @_arc_trace_instrument_i64(%arg0: !llvm.ptr, %arg1: i64, %arg2: i64)
 

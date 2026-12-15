@@ -2,6 +2,7 @@ add_circt_conversion_library(CIRCTArcToLLVM
   LowerArcToLLVM.cpp
 
   DEPENDS
+  CIRCTArcRuntimeCallsIncGen
   CIRCTConversionPassIncGen
 
   LINK_COMPONENTS

@@ -21,3 +21,13 @@ func.func @InstantiateNonArcModel() -> i64 {
 }
 
 hw.module @Foo() {}
+
+// -----
+
+// expected-error @below {{'llvm.func' op conflicts with the declaration of runtime function 'arcRuntimeIR_eval' of type '!llvm.func<i64 (ptr)>'}}
+llvm.func @arcRuntimeIR_eval(!llvm.ptr) -> i32
+
+// -----
+
+// expected-error @below {{'func.func' op conflicts with the declaration of runtime function 'arcRuntimeIR_run' of type '!llvm.func<i64 (ptr)>'}}
+func.func private @arcRuntimeIR_run(!llvm.ptr) -> i64
