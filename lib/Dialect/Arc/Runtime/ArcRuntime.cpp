@@ -203,17 +203,8 @@ uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *modelState) {
 #ifdef ARC_RUNTIME_JIT_BIND
 namespace circt::arc::runtime {
 
-static const APICallbacks apiCallbacksGlobal{&arcRuntimeIR_allocInstance,
-                                             &arcRuntimeIR_deleteInstance,
-                                             &arcRuntimeIR_initialize,
-                                             &arcRuntimeIR_eval,
-                                             &arcRuntimeIR_run,
-                                             &arcRuntimeIR_finalize,
-                                             &arcRuntimeIR_format,
-                                             &arcRuntimeIR_formatToStream,
-                                             &arcRuntimeIR_getStdoutStream,
-                                             &arcRuntimeIR_getStderrStream,
-                                             &arcRuntimeIR_swapTraceBuffer};
+#define GET_ARC_RUNTIME_API_CALLBACKS_INIT
+#include "circt/Dialect/Arc/ArcRuntimeAPICallbacks.h.inc"
 
 const APICallbacks &getArcRuntimeAPICallbacks() { return apiCallbacksGlobal; }
 

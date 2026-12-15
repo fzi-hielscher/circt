@@ -21,11 +21,17 @@ if (WIN32)
     SHARED
     EXCLUDE_FROM_LIBMLIR
     ${ArcRuntimeLibSources}
+
+    DEPENDS
+    CIRCTArcRuntimeCallsIncGen
   )
 else()
   add_circt_library(CIRCTArcRuntime
     EXCLUDE_FROM_LIBMLIR
     ${ArcRuntimeLibSources}
+
+    DEPENDS
+    CIRCTArcRuntimeCallsIncGen
    )
 endif()
 
@@ -47,6 +53,9 @@ add_circt_library(CIRCTArcJITRuntime
   EXCLUDE_FROM_LIBMLIR
   OBJECT
   ${ArcRuntimeLibSources}
+
+  DEPENDS
+  CIRCTArcRuntimeCallsIncGen
 )
 target_compile_definitions(obj.CIRCTArcJITRuntime PUBLIC ARC_RUNTIME_JIT_BIND)
 if(CIRCT_LIBFST_ENABLED)

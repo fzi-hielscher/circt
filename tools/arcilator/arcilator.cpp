@@ -333,37 +333,13 @@ static void bindArcRuntimeSymbols(ExecutionEngine &executionEngine) {
   auto &runtimeCallbacks = runtime::getArcRuntimeAPICallbacks();
   executionEngine.registerSymbols([&](llvm::orc::MangleAndInterner interner) {
     llvm::orc::SymbolMap symbolMap;
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameAllocInstance,
-                              runtimeCallbacks.fnAllocInstance);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameDeleteInstance,
-                              runtimeCallbacks.fnDeleteInstance);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameInitialize,
-                              runtimeCallbacks.fnInitialize);
-    bindExecutionEngineSymbol(symbolMap, interner, runtimeCallbacks.symNameEval,
-                              runtimeCallbacks.fnEval);
-    bindExecutionEngineSymbol(symbolMap, interner, runtimeCallbacks.symNameRun,
-                              runtimeCallbacks.fnRun);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameFinalize,
-                              runtimeCallbacks.fnFinalize);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameFormat,
-                              runtimeCallbacks.fnFormat);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameFormatToStream,
-                              runtimeCallbacks.fnFormatToStream);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameGetStdoutStream,
-                              runtimeCallbacks.fnGetStdoutStream);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameGetStderrStream,
-                              runtimeCallbacks.fnGetStderrStream);
-    bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameSwapTraceBuffer,
-                              runtimeCallbacks.fnSwapTraceBuffer);
+    std::apply(
+        [&](const auto &...callbacks) {
+          (bindExecutionEngineSymbol(symbolMap, interner, callbacks.symName,
+                                     callbacks.fn),
+           ...);
+        },
+        runtimeCallbacks.getCallbacks());
     return symbolMap;
   });
 }
