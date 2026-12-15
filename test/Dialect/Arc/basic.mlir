@@ -496,3 +496,30 @@ arc.define @ArcEval(%arg0: !arc.context) {
 arc.define @ArcFinal(%arg0: !arc.context) {
   arc.output
 }
+
+// CHECK-LABEL: func.func @RuntimeCalls
+func.func @RuntimeCalls(%model: !llvm.ptr, %args: !llvm.ptr, %fmt: !llvm.ptr, %x: i32) {
+  // CHECK: [[CTX:%.+]] = arc.runtime_call.alloc_instance %arg0, %arg1 : (!llvm.ptr, !llvm.ptr) -> !arc.context
+  %ctx = arc.runtime_call.alloc_instance %model, %args : (!llvm.ptr, !llvm.ptr) -> !arc.context
+  // CHECK: arc.runtime_call.initialize [[CTX]] : (!arc.context) -> i64
+  %0 = arc.runtime_call.initialize %ctx : (!arc.context) -> i64
+  // CHECK: arc.runtime_call.eval [[CTX]] : (!arc.context) -> i64
+  %1 = arc.runtime_call.eval %ctx : (!arc.context) -> i64
+  // CHECK: arc.runtime_call.run [[CTX]] : (!arc.context) -> i64
+  %2 = arc.runtime_call.run %ctx : (!arc.context) -> i64
+  // CHECK: arc.runtime_call.swap_trace_buffer [[CTX]] : (!arc.context) -> !llvm.ptr
+  %3 = arc.runtime_call.swap_trace_buffer %ctx : (!arc.context) -> !llvm.ptr
+  // CHECK: [[STREAM:%.+]] = arc.runtime_call.get_stdout_stream : () -> !llvm.ptr
+  %stdout = arc.runtime_call.get_stdout_stream : () -> !llvm.ptr
+  // CHECK: arc.runtime_call.get_stderr_stream : () -> !llvm.ptr
+  %stderr = arc.runtime_call.get_stderr_stream : () -> !llvm.ptr
+  // CHECK: arc.runtime_call.format %arg2 : (!llvm.ptr) -> ()
+  arc.runtime_call.format %fmt : (!llvm.ptr) -> ()
+  // CHECK: arc.runtime_call.format_to_stream [[STREAM]], %arg2, %arg3 : (!llvm.ptr, !llvm.ptr, i32) -> ()
+  arc.runtime_call.format_to_stream %stdout, %fmt, %x : (!llvm.ptr, !llvm.ptr, i32) -> ()
+  // CHECK: arc.runtime_call.finalize [[CTX]] : (!arc.context) -> i64
+  %4 = arc.runtime_call.finalize %ctx : (!arc.context) -> i64
+  // CHECK: arc.runtime_call.delete_instance [[CTX]] : (!arc.context) -> ()
+  arc.runtime_call.delete_instance %ctx : (!arc.context) -> ()
+  return
+}

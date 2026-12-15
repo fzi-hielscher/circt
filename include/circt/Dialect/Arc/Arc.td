@@ -15,5 +15,6 @@ include "circt/Dialect/Arc/ArcAttributes.td"
 include "circt/Dialect/Arc/ArcDialect.td"
 include "circt/Dialect/Arc/ArcTypes.td"
 include "circt/Dialect/Arc/ArcOps.td"
+include "circt/Dialect/Arc/ArcRuntimeCalls.td"
 
 #endif // CIRCT_DIALECT_ARC_ARC_TD
