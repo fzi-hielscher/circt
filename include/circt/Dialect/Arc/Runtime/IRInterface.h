@@ -8,8 +8,9 @@
 //
 // Declares the runtime functions called from the MLIR model.
 //
-// This file defines the runtime's internal API. Changes to the internal API
-// must be reflected in the lowering passes of the MLIR model.
+// This file defines the runtime's internal API. The functions are declared by
+// the `arc.runtime_call.*` operations in `ArcRuntimeCalls.td`, from which the
+// prototypes, the LLVM declarations, and the lowering are generated.
 //
 //===----------------------------------------------------------------------===//
 
@@ -60,72 +61,9 @@ struct FmtDescriptor;
 } // namespace arc
 } // namespace circt
 
-/// Allocate and initialize the state for a new instance of the given hardware
-/// model.
-///
-/// This function must allocate an `ArcState` struct with at least
-/// `model->numStateBytes` bytes provided for the `modelState` array.
-/// It must return the pointer to the zero initialized model state which is
-/// required to be 16-byte-aligned.
-///
-/// `args` is a zero terminated string containing implementation specific
-/// options for the new instance or `null`.
-ARC_IR_EXPORT uint8_t *
-arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model, const char *args);
-
-/// Destroy and deallocate the state of a model instance.
-///
-/// This function is responsible for releasing all resources that previously
-/// have been allocated by `arcRuntimeIR_allocInstance`.
-ARC_IR_EXPORT void arcRuntimeIR_deleteInstance(uint8_t *modelState);
-
-/// Run the model's initial procedures. See `arcRuntimeInitialize`.
-ARC_IR_EXPORT uint64_t arcRuntimeIR_initialize(uint8_t *modelState);
-
-/// Evaluate one step of the model. See `arcRuntimeEval`.
-ARC_IR_EXPORT uint64_t arcRuntimeIR_eval(uint8_t *modelState);
-
-/// Run the model until it terminates or goes quiescent. See `arcRuntimeRun`.
-ARC_IR_EXPORT uint64_t arcRuntimeIR_run(uint8_t *modelState);
-
-/// Run the model's final procedures. See `arcRuntimeFinalize`.
-ARC_IR_EXPORT uint64_t arcRuntimeIR_finalize(uint8_t *modelState);
-
-/// Prints a formatted string to stdout.
-///
-/// `fmt` is an array of `FmtDescriptor` objects, ending in a descriptor with
-/// action `Action_End`.
-///
-/// The values to format are passed as variadic arguments.
-ARC_IR_EXPORT void
-arcRuntimeIR_format(const circt::arc::runtime::FmtDescriptor *fmt, ...);
-
-/// Prints a formatted string to the given stream.
-///
-/// `fmt` is an array of `FmtDescriptor` objects, ending in a descriptor with
-/// action `Action_End`.
-///
-/// The values to format are passed as variadic arguments.
-ARC_IR_EXPORT void
-arcRuntimeIR_formatToStream(uint8_t *stream,
-                            const circt::arc::runtime::FmtDescriptor *fmt, ...);
-
-/// Return the standard output stream.
-ARC_IR_EXPORT uint8_t *arcRuntimeIR_getStdoutStream();
-
-/// Return the standard error stream.
-ARC_IR_EXPORT uint8_t *arcRuntimeIR_getStderrStream();
-
-/// Release the active trace buffer and request an empty new buffer.
-///
-/// Invoked by the model to signal that the currently active trace buffer,
-/// referenced by `modelState->traceBuffer` is ready for processing and
-/// contains `modelState->traceBufferSize` valid uint64_t words.
-///
-/// The runtime must return a pointer to a valid storage of at least
-/// `traceBufferCapacity` x uint64_t size, which will become the new active
-/// trace buffer.
-ARC_IR_EXPORT uint64_t *arcRuntimeIR_swapTraceBuffer(const uint8_t *modelState);
+// The prototypes are generated from the `arc.runtime_call.*` operations in
+// `ArcRuntimeCalls.td`.
+#include "circt/Dialect/Arc/ArcRuntimeIRInterface.h.inc"
 
 // NOLINTEND(readability-identifier-naming)
 #endif // CIRCT_DIALECT_ARC_RUNTIME_IRINTERFACE_H

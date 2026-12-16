@@ -1,11 +1,17 @@
 // RUN: circt-tblgen -gen-arc-runtime-api-callbacks %TABLEGEN_INC% %s | FileCheck %s --check-prefix=API
 // RUN: circt-tblgen -gen-arc-runtime-call-lowering %TABLEGEN_INC% %s | FileCheck %s --check-prefix=LOWER
+// RUN: circt-tblgen -gen-arc-runtime-ir-interface %TABLEGEN_INC% %s | FileCheck %s --check-prefix=IRIF
 
 include "circt/Dialect/Arc/ArcRuntimeCallBase.td"
 
 def TestVoidOp : ArcRuntimeCallOp<"void_fn">;
 
 def TestStateOp : ArcRuntimeCallOp<"state_fn"> {
+  let description = [{
+    First line.
+
+      Indented line.
+  }];
   let arguments = (ins ArcRuntimeModelState<0>:$state,
                        ArcRuntimeArg<ArcRuntimeI64, "uint64_t">:$value);
   let results = (outs ArcRuntimeRes<ArcRuntimePtr, "uint64_t *",
@@ -16,6 +22,16 @@ def TestVarArgOp : ArcRuntimeCallOp<"var_arg_fn2"> {
   let arguments = (ins ArcRuntimeArg<ArcRuntimePtr, "const char *">:$fmt,
                        Variadic<AnyType>:$values);
 }
+
+// IRIF-NOT:   #ifdef
+// IRIF:       /// First line.
+// IRIF-NEXT:  ///
+// IRIF-NEXT:  ///   Indented line.
+// IRIF-NEXT:  ARC_IR_EXPORT uint64_t *arcRuntimeIR_stateFn(const uint8_t *state, uint64_t value);
+// IRIF-EMPTY:
+// IRIF-NEXT:  ARC_IR_EXPORT void arcRuntimeIR_varArgFn2(const char *fmt, ...);
+// IRIF-EMPTY:
+// IRIF-NEXT:  ARC_IR_EXPORT void arcRuntimeIR_voidFn();
 
 // API-LABEL: #ifdef GET_ARC_RUNTIME_API_CALLBACKS_DECL
 // API:       template <typename FnPtrTy>

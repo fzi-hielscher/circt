@@ -94,13 +94,14 @@ class ArcRuntimeModelState<bit isMutable = 1> : ArcRuntimeArg<
 // A call to the `arcRuntimeIR_<camelCase(name)>` function of the runtime
 // library. `name` is given in snake_case. The operation's C++ class, the
 // symbol name, and the members of the `APICallbacks` struct are derived from
-// it. For example, `alloc_instance` maps to `arc.runtime_call.alloc_instance`,
+// it. The operation's description is used as the documentation of the runtime
+// function's prototype. For example, `alloc_instance` maps to `arc.runtime_call.alloc_instance`,
 // `arcRuntimeIR_allocInstance`, `fnAllocInstance`, and
 // `symNameAllocInstance`.
 class ArcRuntimeCallOp<string name, list<Trait> traits = []>
   : ArcOp<"runtime_call." # name, traits> {
   string runtimeName = name;
-  let summary = "Call `arcRuntimeIR_" # name # "` of the runtime library";
+  let summary = "Call the `" # name # "` function of the runtime library";
   let assemblyFormat = [{
     operands attr-dict `:` functional-type(operands, results)
   }];

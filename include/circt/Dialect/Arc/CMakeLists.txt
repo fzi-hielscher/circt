@@ -30,6 +30,7 @@ add_public_tablegen_target(CIRCTArcInterfacesIncGen)
 add_dependencies(circt-headers CIRCTArcInterfacesIncGen)
 
 set(LLVM_TARGET_DEFINITIONS Arc.td)
+circt_tablegen(CIRCT ArcRuntimeIRInterface.h.inc -gen-arc-runtime-ir-interface)
 circt_tablegen(CIRCT ArcRuntimeAPICallbacks.h.inc -gen-arc-runtime-api-callbacks)
 circt_tablegen(CIRCT ArcRuntimeCallLowering.cpp.inc -gen-arc-runtime-call-lowering)
 add_public_tablegen_target(CIRCTArcRuntimeCallsIncGen)

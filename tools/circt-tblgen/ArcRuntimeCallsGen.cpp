@@ -9,6 +9,8 @@
 // Generates the glue code between the `arc.runtime_call.*` operations and the
 // `arcRuntimeIR_*` functions of the ArcRuntime library:
 //
+// - `-gen-arc-runtime-ir-interface` emits the documented prototypes of the
+//   runtime functions implemented by the runtime library.
 // - `-gen-arc-runtime-api-callbacks` emits the `APICallbacks` struct holding
 //   pointers to all runtime functions and their symbol names. This output does
 //   not depend on MLIR, since it is included by the runtime library.
@@ -53,6 +55,8 @@ struct RuntimeCall {
   std::string name;
   /// The suffix of the `APICallbacks` members, e.g. `AllocInstance`.
   std::string memberSuffix;
+  /// The documentation of the runtime function.
+  StringRef description;
   SmallVector<RuntimeValue> params;
   std::optional<RuntimeValue> result;
   bool isVarArg = false;
@@ -118,6 +122,7 @@ static RuntimeCall parseRuntimeCall(const Record *def) {
                                        "' must be non-empty snake_case");
   call.name = convertToCamelFromSnakeCase(runtimeName);
   call.memberSuffix = convertToCamelFromSnakeCase(runtimeName, true);
+  call.description = def->getValueAsString("description");
 
   // Read the operand list directly from the `arguments` DAG, since
   // `mlir::tblgen::Operator` strips the `Arg` wrapper records carrying the
@@ -186,6 +191,62 @@ static std::vector<RuntimeCall> parseRuntimeCalls(const RecordKeeper &records) {
   return calls;
 }
 
+/// Return the C++ declaration of `name` with type `cppType`.
+static std::string getCppDecl(StringRef cppType, StringRef name) {
+  std::string str = cppType.str();
+  if (!name.empty() && !cppType.ends_with("*"))
+    str += ' ';
+  str += name;
+  return str;
+}
+
+//===----------------------------------------------------------------------===//
+// IR Interface
+//===----------------------------------------------------------------------===//
+
+/// Emit `text` as a `///` comment, removing the common indentation of its
+/// lines.
+static void emitDocComment(StringRef text, raw_ostream &os) {
+  SmallVector<StringRef> lines;
+  text.split(lines, '\n');
+  while (!lines.empty() && lines.front().trim().empty())
+    lines.erase(lines.begin());
+  while (!lines.empty() && lines.back().trim().empty())
+    lines.pop_back();
+  size_t indent = StringRef::npos;
+  for (auto line : lines)
+    if (!line.trim().empty())
+      indent = std::min(indent, line.find_first_not_of(" \t"));
+  for (auto line : lines) {
+    line = line.rtrim();
+    if (line.empty()) {
+      os << "///\n";
+      continue;
+    }
+    os << "/// " << line.drop_front(indent) << "\n";
+  }
+}
+
+static bool emitIRInterface(const RecordKeeper &records, raw_ostream &os) {
+  auto calls = parseRuntimeCalls(records);
+  emitSourceFileHeader("ArcRuntime IR interface", os, records);
+
+  for (auto &call : calls) {
+    emitDocComment(call.description, os);
+    os << "ARC_IR_EXPORT "
+       << getCppDecl(call.result ? call.result->cppType : "void",
+                     call.getSymbol())
+       << "(";
+    ListSeparator sep;
+    for (auto &param : call.params)
+      os << sep << getCppDecl(param.cppType, param.name);
+    if (call.isVarArg)
+      os << sep << "...";
+    os << ");\n\n";
+  }
+  return false;
+}
+
 //===----------------------------------------------------------------------===//
 // APICallbacks
 //===----------------------------------------------------------------------===//
@@ -224,7 +285,7 @@ static bool emitAPICallbacks(const RecordKeeper &records, raw_ostream &os) {
   os << "#endif // GET_ARC_RUNTIME_API_CALLBACKS_DECL\n\n";
 
   // The initializer takes the address of the functions declared in
-  // `IRInterface.h`, checking their signatures against the struct members.
+  // `IRInterface.h`.
   os << "#ifdef GET_ARC_RUNTIME_API_CALLBACKS_INIT\n";
   os << "#undef GET_ARC_RUNTIME_API_CALLBACKS_INIT\n\n";
   os << "static const APICallbacks apiCallbacksGlobal{\n";
@@ -356,6 +417,11 @@ declareArcRuntimeFunction(::mlir::OpBuilder &builder, ::mlir::ModuleOp module) {
 //===----------------------------------------------------------------------===//
 // Registration
 //===----------------------------------------------------------------------===//
+
+static GenRegistration
+    genIRInterface("gen-arc-runtime-ir-interface",
+                   "Generate the ArcRuntime IR interface prototypes",
+                   emitIRInterface);
 
 static GenRegistration
     genAPICallbacks("gen-arc-runtime-api-callbacks",

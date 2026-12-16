@@ -9,9 +9,11 @@
 // Operations mapping one-to-one to the `arcRuntimeIR_*` functions of the
 // ArcRuntime library. Besides the ops themselves, circt-tblgen generates the
 // LLVM function declarations and call lowerings
-// (`-gen-arc-runtime-call-lowering`) as well as the runtime's `APICallbacks`
-// struct used for binding the functions to the JIT
-// (`-gen-arc-runtime-api-callbacks`) from these definitions.
+// (`-gen-arc-runtime-call-lowering`), the documented prototypes of the runtime
+// functions (`-gen-arc-runtime-ir-interface`), and the runtime's
+// `APICallbacks` struct used for binding the functions to the JIT
+// (`-gen-arc-runtime-api-callbacks`) from these definitions. The description
+// of each operation documents the contract of its runtime function.
 //
 //===----------------------------------------------------------------------===//
 
@@ -26,9 +28,16 @@ include "circt/Dialect/Arc/ArcRuntimeCallBase.td"
 
 def RuntimeCallAllocInstanceOp : ArcRuntimeCallOp<"alloc_instance"> {
   let description = [{
-    Allocate and initialize the state of a new model instance. `model` points
-    to the model's `ArcRuntimeModelInfo`, `args` is a null-terminated string of
-    implementation specific options or null.
+    Allocate and initialize the state for a new instance of the given hardware
+    model.
+
+    This function must allocate an `ArcState` struct with at least
+    `model->numStateBytes` bytes provided for the `modelState` array.
+    It must return the pointer to the zero initialized model state which is
+    required to be 16-byte-aligned.
+
+    `args` is a zero terminated string containing implementation specific
+    options for the new instance or `null`.
   }];
   let arguments = (ins
     ArcRuntimeArg<ArcRuntimePtr, "const ArcRuntimeModelInfo *">:$model,
@@ -37,44 +46,50 @@ def RuntimeCallAllocInstanceOp : ArcRuntimeCallOp<"alloc_instance"> {
   let results = (outs ArcRuntimeRes<ArcRuntimeContext, "uint8_t *", [
     ArcRuntimeNoAlias, ArcRuntimeNoUndef, ArcRuntimeNonNull,
     ArcRuntimeAlign<16>
-  ]>:$state);
+  ]>:$modelState);
 }
 
 def RuntimeCallDeleteInstanceOp : ArcRuntimeCallOp<"delete_instance"> {
   let description = [{
     Destroy and deallocate the state of a model instance.
+
+    This function is responsible for releasing all resources that previously
+    have been allocated by `arcRuntimeIR_allocInstance`.
   }];
   // Deallocates the state, so the model state attributes do not apply.
-  let arguments = (ins ArcRuntimeArg<ArcRuntimeContext, "uint8_t *">:$state);
+  let arguments = (ins
+    ArcRuntimeArg<ArcRuntimeContext, "uint8_t *">:$modelState
+  );
 }
 
 class ArcRuntimeLifecycleCallOp<string name, string desc>
   : ArcRuntimeCallOp<name> {
-  let description = desc # [{
-    Returns the instance's termination status.
-  }];
-  let arguments = (ins ArcRuntimeModelState<>:$state);
+  let description = desc;
+  let arguments = (ins ArcRuntimeModelState<>:$modelState);
   let results = (outs ArcRuntimeRes<ArcRuntimeI64, "uint64_t">:$status);
 }
 
 def RuntimeCallInitializeOp : ArcRuntimeLifecycleCallOp<"initialize", [{
-  Run the model's initial procedures.
+  Run the model's initial procedures. See `arcRuntimeInitialize`.
 }]>;
 def RuntimeCallEvalOp : ArcRuntimeLifecycleCallOp<"eval", [{
-  Evaluate one step of the model.
+  Evaluate one step of the model. See `arcRuntimeEval`.
 }]>;
 def RuntimeCallRunOp : ArcRuntimeLifecycleCallOp<"run", [{
-  Run the model until it terminates or goes quiescent.
+  Run the model until it terminates or goes quiescent. See `arcRuntimeRun`.
 }]>;
 def RuntimeCallFinalizeOp : ArcRuntimeLifecycleCallOp<"finalize", [{
-  Run the model's final procedures.
+  Run the model's final procedures. See `arcRuntimeFinalize`.
 }]>;
 
 def RuntimeCallFormatOp : ArcRuntimeCallOp<"format"> {
   let description = [{
-    Print a formatted string to stdout. `fmt` points to an array of
-    `FmtDescriptor` objects, the values to format are passed as variadic
-    arguments.
+    Prints a formatted string to stdout.
+
+    `fmt` is an array of `FmtDescriptor` objects, ending in a descriptor with
+    action `Action_End`.
+
+    The values to format are passed as variadic arguments.
   }];
   let arguments = (ins
     ArcRuntimeArg<ArcRuntimePtr,
@@ -85,9 +100,12 @@ def RuntimeCallFormatOp : ArcRuntimeCallOp<"format"> {
 
 def RuntimeCallFormatToStreamOp : ArcRuntimeCallOp<"format_to_stream"> {
   let description = [{
-    Print a formatted string to the given stream. `fmt` points to an array of
-    `FmtDescriptor` objects, the values to format are passed as variadic
-    arguments.
+    Prints a formatted string to the given stream.
+
+    `fmt` is an array of `FmtDescriptor` objects, ending in a descriptor with
+    action `Action_End`.
+
+    The values to format are passed as variadic arguments.
   }];
   let arguments = (ins
     ArcRuntimeArg<ArcRuntimePtr, "uint8_t *">:$stream,
@@ -109,10 +127,17 @@ def RuntimeCallGetStderrStreamOp : ArcRuntimeCallOp<"get_stderr_stream"> {
 
 def RuntimeCallSwapTraceBufferOp : ArcRuntimeCallOp<"swap_trace_buffer"> {
   let description = [{
-    Release the active trace buffer of the instance and return a pointer to
-    an empty new buffer.
+    Release the active trace buffer and request an empty new buffer.
+
+    Invoked by the model to signal that the currently active trace buffer,
+    referenced by `modelState->traceBuffer` is ready for processing and
+    contains `modelState->traceBufferSize` valid uint64_t words.
+
+    The runtime must return a pointer to a valid storage of at least
+    `traceBufferCapacity` x uint64_t size, which will become the new active
+    trace buffer.
   }];
-  let arguments = (ins ArcRuntimeModelState</*isMutable=*/0>:$state);
+  let arguments = (ins ArcRuntimeModelState</*isMutable=*/0>:$modelState);
   let results = (outs ArcRuntimeRes<ArcRuntimePtr, "uint64_t *", [
     ArcRuntimeNoAlias, ArcRuntimeNoUndef, ArcRuntimeNonNull, ArcRuntimeAlign<8>
   ]>:$buffer);
